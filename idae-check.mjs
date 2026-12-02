@@ -1,4 +1,4 @@
-// Netlify Function v2: comprobación de la etiqueta energética oficial del IDAE para UN vehículo de la base propia.
+netlify/functions/// Netlify Function v2: comprobación de la etiqueta energética oficial del IDAE para UN vehículo de la base propia.
 //   POST /api/idae-check   { vehiculo:{marca,modelo,version,categoria,motorizacion,combustible,mtma,co2_wltp}, force?:true }
 //   GET  /api/idae-check?estado=NO_APARECE   (listado del registro; exige cabecera x-admin-token si ADMIN_TOKEN está definido)
 //   GET  /api/idae-check?diagnose=1          (muestra el formulario real descubierto en el IDAE; mismo token)
