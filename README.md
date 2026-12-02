@@ -38,6 +38,9 @@ Buscador web de vehículos con base de datos propia (106.623 registros) y compro
 ## Listado de vehículos que no aparecen en el IDAE
 `GET /api/idae-check?estado=NO_APARECE` (con `x-admin-token` si está configurado).
 
+## Cómo consulta al IDAE
+Reproduce las llamadas internas de la web del IDAE (sesión + token, `POST /ajax` con `modelo`, `listado` y `detalle`). El «Nombre» del IDAE es Marca + Modelo + Versión, igual que en la base propia. Solo da etiqueta si coinciden nombre, consumos/emisiones, MTMA y motorización; ante cualquier duda devuelve «No se ha podido comprobar».
+
 ## Estado conocido
-- El conector no se ha probado contra el IDAE real (su web no era accesible desde el entorno de desarrollo): puede requerir ajustes tras el diagnóstico.
+- El formato exacto del JSON del listado del IDAE no se ha podido verificar desde el entorno de desarrollo. Diagnóstico: `/api/idae-check?diagnose=1&marca=BMW&modelo=116`.
 - No incluye fotografías de los vehículos ni informe descargable.

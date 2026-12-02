@@ -1,47 +1,56 @@
 // Conector con la base de datos oficial del IDAE (https://coches.idae.es/base-datos/marca-y-modelo).
 //
-// IMPORTANTE: el IDAE no documenta ninguna API pública. Este conector NO inventa endpoints:
-// descubre en tiempo de ejecución el formulario real de la página de búsqueda (action, método,
-// campos, token) y lo envía igual que lo haría un navegador. Respeta robots.txt.
-// Regla de seguridad: ante CUALQUIER duda (HTML no reconocido, paginación incompleta,
-// coincidencia sin etiqueta legible) devuelve NO_COMPROBADO, nunca NO_APARECE.
+// El IDAE no ofrece API pública. Este conector reproduce EXACTAMENTE las llamadas que hace la propia página
+// (según su HTML y su idae.js, guardados el 02/12/2026):
+//   1. GET  /base-datos/marca-y-modelo            -> cookie de sesión + <meta name="_token"> + desplegable de marcas
+//   2. POST /ajax {campo:'modelo', id:<marca>}    -> [{id, ds}] modelos de la marca
+//   3. POST /ajax {campo:'listado', ciclo:'wltp'|'elec', filtros:<form serializado>, ...parámetros DataTables}
+//                                                 -> {data:[[nombre, clasificación, ..., id], ...]}
+//   4. POST /ajax {campo:'detalle', id}           -> {titulo, cuerpo(HTML)} con MTMA y «Clasificación por Consumo Relativo»
+// Cabeceras como jQuery: X-CSRF-TOKEN, X-Requested-With, cookie de sesión. Respeta robots.txt.
+// Lo NO verificado contra el servicio real: el formato exacto del JSON del paso 3 (se parsea de forma defensiva).
+// Regla de seguridad: ante CUALQUIER duda devuelve NO_COMPROBADO (nunca NO_APARECE ni una etiqueta supuesta).
 
-export const IDAE_BASE = (process.env.IDAE_BASE || 'https://coches.idae.es').replace(/\/$/, '');
-const SEARCH_PATH = process.env.IDAE_SEARCH_PATH || '/base-datos/marca-y-modelo';
-const MAX_PAGES = Number(process.env.IDAE_MAX_PAGES || 8);
+export const IDAE_BASE = () => (process.env.IDAE_BASE || 'https://coches.idae.es').replace(/\/$/, '');
+const SEARCH_PATH = '/base-datos/marca-y-modelo';
+const AJAX_PATH = '/ajax';
+const MAX_ROWS = Number(process.env.IDAE_MAX_ROWS || 500);
+const MAX_DETAIL = Number(process.env.IDAE_MAX_DETAIL || 6);
 const TIMEOUT_MS = Number(process.env.IDAE_TIMEOUT_MS || 12000);
-const UA = process.env.IDAE_USER_AGENT || 'OCAmotor-etiquetas/1.0 (consulta puntual y cacheada; contacto: configurar IDAE_USER_AGENT)';
+const UA = process.env.IDAE_USER_AGENT || 'OCAmotor-etiquetas/1.0 (consulta puntual y cacheada; configurar IDAE_USER_AGENT con un contacto)';
 
 export class IdaeError extends Error {
-  // kind: 'conexion' | 'robots' | 'formato' | 'incompleto'
+  // kind: 'conexion' | 'robots' | 'formato' | 'incompleto' | 'ambiguo'
   constructor(kind, message) { super(message); this.kind = kind; }
 }
 
-export const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+export const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 const decode = (s) => String(s)
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
-const strip = (h) => decode(h.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+export const strip = (h) => decode(String(h ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+const num = (x) => { const s = String(x ?? '').replace(/[^\d,.\-]/g, ''); if (!s) return null;
+  const n = parseFloat(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : (/^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s)); return Number.isFinite(n) ? n : null; };
 
 async function http(url, opts = {}) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    const r = await fetch(url, { ...opts, signal: ctl.signal, redirect: 'follow',
-      headers: { 'user-agent': UA, 'accept-language': 'es-ES,es;q=0.9', accept: 'text/html,*/*', ...(opts.headers || {}) } });
-    return r;
+    return await fetch(url, { ...opts, signal: ctl.signal, redirect: 'follow',
+      headers: { 'user-agent': UA, 'accept-language': 'es-ES,es;q=0.9', ...(opts.headers || {}) } });
   } catch (e) {
     throw new IdaeError('conexion', `No se pudo conectar con el IDAE (${e.name === 'AbortError' ? 'tiempo agotado' : e.message}).`);
   } finally { clearTimeout(t); }
 }
 
 // ---------- robots.txt ----------
-let robotsCache = { at: 0, rules: [] };
+let robotsCache = { at: 0, base: '', rules: [] };
 async function allowed(path) {
-  if (Date.now() - robotsCache.at > 3600e3) {
-    const r = await http(IDAE_BASE + '/robots.txt');
+  const base = IDAE_BASE();
+  if (Date.now() - robotsCache.at > 3600e3 || robotsCache.base !== base) {
+    const r = await http(base + '/robots.txt', { headers: { accept: 'text/plain' } });
     const rules = [];
     if (r.ok) {
       let applies = false;
@@ -54,7 +63,7 @@ async function allowed(path) {
         else if (applies && k === 'allow' && m[2]) rules.push('!' + m[2]);
       }
     } else if (r.status >= 500) throw new IdaeError('conexion', `robots.txt del IDAE respondió ${r.status}.`);
-    robotsCache = { at: Date.now(), rules };
+    robotsCache = { at: Date.now(), base, rules };
   }
   let verdict = true, best = -1;
   for (const rule of robotsCache.rules) {
@@ -64,117 +73,144 @@ async function allowed(path) {
   return verdict;
 }
 
-// ---------- descubrimiento del formulario ----------
-const attr = (tag, name) => { const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')); return m ? decode(m[2] ?? m[3] ?? m[4] ?? '') : ''; };
-
-export function parseForm(html) {
-  for (const fm of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
-    const body = fm[2], fields = { hidden: {}, inputs: [], selects: [] };
-    for (const im of body.matchAll(/<input\b[^>]*>/gi)) {
-      const n = attr(im[0], 'name'); if (!n) continue;
-      const type = (attr(im[0], 'type') || 'text').toLowerCase();
-      if (type === 'hidden') fields.hidden[n] = attr(im[0], 'value');
-      else if (!['submit', 'button', 'checkbox', 'radio', 'image'].includes(type)) fields.inputs.push(n);
-    }
-    for (const sm of body.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
-      const n = attr(sm[1], 'name'); if (!n) continue;
-      const options = [...sm[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)].map((o) => ({ value: attr(o[1], 'value'), text: strip(o[2]) }));
-      fields.selects.push({ name: n, options });
-    }
-    const hasModel = fields.inputs.some((n) => /model/i.test(n));
-    const hasBrand = fields.selects.some((s) => /marca|brand/i.test(s.name));
-    if (hasModel && hasBrand) return { action: attr(fm[1], 'action'), method: (attr(fm[1], 'method') || 'get').toLowerCase(), ...fields };
-  }
-  return null;
+// ---------- sesión (cookies + token CSRF) ----------
+export function parsePage(html) {
+  const token = (html.match(/<meta[^>]+name=["']_token["'][^>]*content=["']([^"']+)["']/i) || html.match(/<input[^>]+name=["']_token["'][^>]*value=["']([^"']+)["']/i) || [])[1];
+  const sel = (html.match(/<select\b[^>]*name=["']marca["'][^>]*>([\s\S]*?)<\/select>/i) || [])[1];
+  const marcas = sel ? [...sel.matchAll(/<option\b[^>]*value=["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi)]
+    .map((o) => ({ id: o[1], text: strip(o[2]) })).filter((o) => o.id) : [];
+  const tipo = (html.match(/<input[^>]+name=["']tipo["'][^>]*value=["']([^"']*)["']/i) || [])[1] || 'marca-y-modelo';
+  return { token, marcas, tipo };
 }
 
-// ---------- parseo de resultados ----------
-export function parseResults(html) {
-  const tables = [...html.matchAll(/<table\b[\s\S]*?<\/table>/gi)].map((m) => m[0]);
-  for (const t of tables) {
-    const head = [...t.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map((m) => norm(strip(m[1])));
-    if (!head.length) continue;
-    const col = (re) => head.findIndex((h) => re.test(h));
-    const ix = { marca: col(/marca/), modelo: col(/modelo/), version: col(/versi|descrip/), etiqueta: col(/etiqueta/),
-      motor: col(/motoriz/), comb: col(/combust/), co2: col(/co2|emision/), mtma: col(/mtma|masa/) };
-    if (ix.modelo < 0 || ix.marca < 0) continue;
-    const rows = [];
-    for (const rm of t.matchAll(/<tr\b[\s\S]*?<\/tr>/gi)) {
-      const cells = [...rm[0].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((c) => c[1]);
-      if (cells.length < head.length - 1) continue;
-      const txt = cells.map(strip);
-      const g = (k) => (ix[k] >= 0 ? txt[ix[k]] ?? '' : null);
-      let etiqueta = null;
-      if (ix.etiqueta >= 0) {
-        const raw = cells[ix.etiqueta] || '';
-        const cand = [strip(raw), attr((raw.match(/<img\b[^>]*>/i) || [''])[0], 'alt'), attr((raw.match(/<img\b[^>]*>/i) || [''])[0], 'src').split('/').pop().replace(/\.\w+$/, '')];
-        for (const c of cand) { const m = String(c).trim().toUpperCase().match(/(?:^|[^A-Z0-9])([A-G]\+?)$|^([A-G]\+?)$/); if (m) { etiqueta = m[1] || m[2]; break; } }
-      }
-      rows.push({ marca: g('marca'), modelo: g('modelo'), version: g('version'), motor: g('motor'), comb: g('comb'), co2: g('co2'), mtma: g('mtma'), etiqueta });
-    }
-    return { recognized: true, rows, columns: head, hasEtiquetaColumn: ix.etiqueta >= 0 };
-  }
-  const empty = /no se (han )?(encontr|hallar)|sin resultados|ning[uú]n (resultado|veh[ií]culo)|0 resultados/i.test(strip(html));
-  return { recognized: empty, rows: [], empty, columns: [] };
+async function abrirSesion() {
+  if (!(await allowed(SEARCH_PATH)) || !(await allowed(AJAX_PATH)))
+    throw new IdaeError('robots', 'El robots.txt del IDAE no permite la consulta automática de estas rutas.');
+  const r = await http(IDAE_BASE() + SEARCH_PATH, { headers: { accept: 'text/html' } });
+  if (!r.ok) throw new IdaeError('conexion', `El IDAE respondió HTTP ${r.status} al abrir el buscador.`);
+  const cookies = (r.headers.getSetCookie?.() || []).map((c) => c.split(';')[0]).join('; ');
+  const page = parsePage(await r.text());
+  if (!page.token) throw new IdaeError('formato', 'No se encuentra el token de seguridad (_token) en la página del IDAE (la web pudo cambiar).');
+  if (!page.marcas.length) throw new IdaeError('formato', 'No se encuentra el desplegable de marcas en la página del IDAE (la web pudo cambiar).');
+  return { ...page, cookies };
 }
 
-function nextPage(html, base) {
-  const m = html.match(/<a\b[^>]*rel\s*=\s*["']?next["']?[^>]*>/i) || html.match(/<a\b[^>]*aria-label\s*=\s*["'][^"']*(siguiente|next)[^"']*["'][^>]*>/i);
-  if (!m) return null;
-  const h = attr(m[0], 'href'); return h ? new URL(h, base).href : null;
+async function ajax(ses, data) {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(data)) body.set(k, v);
+  const r = await http(IDAE_BASE() + AJAX_PATH, { method: 'POST', body,
+    headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-csrf-token': ses.token, 'x-requested-with': 'XMLHttpRequest',
+      accept: 'application/json, text/javascript, */*; q=0.01', cookie: ses.cookies, referer: IDAE_BASE() + SEARCH_PATH } });
+  if (!r.ok) throw new IdaeError('conexion', `El IDAE respondió HTTP ${r.status} a la consulta interna (${data.campo}).`);
+  try { return await r.json(); } catch { throw new IdaeError('formato', `Respuesta no JSON del IDAE en la consulta «${data.campo}».`); }
+}
+
+// ---------- listado (DataTables en servidor) ----------
+const NCOLS = { wltp: 6, elec: 9 };
+function listadoParams(ses, ciclo, filtros) {
+  const p = { _token: ses.token, campo: 'listado', ciclo, filtros, draw: '1', start: '0', length: String(MAX_ROWS),
+    'search[value]': '', 'search[regex]': 'false', 'order[0][column]': '0', 'order[0][dir]': 'asc' };
+  for (let i = 0; i < NCOLS[ciclo]; i++) {
+    p[`columns[${i}][data]`] = String(i); p[`columns[${i}][name]`] = ''; p[`columns[${i}][searchable]`] = 'true';
+    p[`columns[${i}][orderable]`] = i === 1 ? 'false' : 'true'; p[`columns[${i}][search][value]`] = ''; p[`columns[${i}][search][regex]`] = 'false';
+  }
+  return p;
+}
+
+export function letraDe(html) {
+  const s = String(html ?? '');
+  const m = s.match(/Clasificaci[oó]n:\s*([A-G]\+?)\b/i) || s.match(/\/([A-G])\.(?:gif|png|svg)\b/i) || strip(s).match(/^([A-G]\+?)$/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+export function parseListado(json, ciclo) {
+  if (!json || !Array.isArray(json.data)) throw new IdaeError('formato', 'El listado del IDAE no tiene el formato esperado (falta «data»).');
+  const rows = json.data.map((r) => {
+    if (!Array.isArray(r) || r.length < 3) throw new IdaeError('formato', 'Fila de listado del IDAE con formato inesperado.');
+    const id = String(r[r.length - 1]).replace(/\D/g, '');
+    return { id, ciclo, nombre: strip(r[0]), etiqueta: letraDe(r[1]), n: r.slice(2, -1).map(num) };
+  });
+  return { rows, total: Number(json.recordsFiltered ?? json.recordsTotal ?? rows.length) };
+}
+
+export function parseDetalle(resp) {
+  const cuerpo = String(resp?.cuerpo ?? '');
+  if (!cuerpo) throw new IdaeError('formato', 'La ficha del IDAE no tiene contenido.');
+  const campos = {};
+  for (const m of cuerpo.matchAll(/<td[^>]*class=["']titulo["'][^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi)) campos[norm(strip(m[1]))] = { txt: strip(m[2]), raw: m[2] };
+  const g = (k) => campos[norm(k)];
+  return { nombre: g('Nombre')?.txt ?? null, motorizacion: g('Motorización')?.txt ?? null, mtma: num(g('MTMA')?.txt),
+    etiqueta: letraDe(g('Clasificación por Consumo Relativo')?.raw), titulo: strip(resp?.titulo ?? '') };
 }
 
 // ---------- coincidencia exacta ----------
-// Exige igualdad normalizada de marca, modelo y versión; y, si el IDAE publica motorización/combustible/MTMA/CO2,
-// que no contradigan al vehículo. No hay coincidencias "aproximadas": eso nunca produce una etiqueta.
-export function exactMatch(row, v) {
-  if (norm(row.marca) !== norm(v.marca) || norm(row.modelo) !== norm(v.modelo)) return false;
-  if (norm(row.version) !== norm(v.version)) return false;
-  if (row.motor != null && v.motorizacion && norm(row.motor) !== norm(v.motorizacion)) return false;
-  if (row.comb != null && v.combustible && norm(row.comb) !== norm(v.combustible)) return false;
-  const nn = (x) => { const n = parseFloat(String(x ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
-  if (row.mtma != null && nn(row.mtma) != null && v.mtma != null && Math.abs(nn(row.mtma) - nn(v.mtma)) > 0.5) return false;
-  return true;
+// El «Nombre» del IDAE = Marca + Modelo + Versión (comprobado: «BMW 116 31GE» ↔ BMW / 116 / 31GE en la base propia).
+export const nombreEsperado = (v) => norm([v.marca, v.modelo, v.version].join(' '));
+const casi = (a, b, tol) => a == null || b == null || Math.abs(a - b) <= tol;
+
+// Devuelve 'exacta' | 'nombre' (mismo nombre pero cifras distintas) | null
+export function compara(row, v) {
+  if (norm(row.nombre) !== nombreEsperado(v)) return null;
+  const [cmin, cmax, emin, emax] = row.n; // ciclo wltp: consumo mín/máx y emisiones mín/máx
+  const ok = row.ciclo === 'wltp'
+    ? casi(cmin, v.consumo_min, 0.06) && casi(cmax, v.consumo_max, 0.06) && casi(emin, v.co2_min, 0.6) && casi(emax, v.co2_max, 0.6)
+    : true;
+  return ok ? 'exacta' : 'nombre';
 }
 
 // ---------- consulta ----------
 export async function consultarIdae(v, { diagnose = false } = {}) {
-  const searchUrl = IDAE_BASE + SEARCH_PATH;
-  if (!(await allowed(SEARCH_PATH))) throw new IdaeError('robots', 'El robots.txt del IDAE no permite la consulta automática de esta ruta.');
-  const page = await http(searchUrl);
-  if (!page.ok) throw new IdaeError('conexion', `El IDAE respondió HTTP ${page.status} al abrir el buscador.`);
-  const html = await page.text();
-  const form = parseForm(html);
-  if (!form) throw new IdaeError('formato', 'No se reconoce el formulario de búsqueda del IDAE (la web pudo cambiar).');
-  if (diagnose) return { form: { ...form, hidden: Object.keys(form.hidden) } };
-
-  const brandSel = form.selects.find((s) => /marca|brand/i.test(s.name));
-  const opt = brandSel.options.find((o) => norm(o.text) === norm(v.marca));
-  if (!opt) return { found: false, rows: [], motivo: `La marca «${v.marca}» no figura en el desplegable de marcas del IDAE.`, completa: true };
-  const modelName = form.inputs.find((n) => /model/i.test(n));
-  const params = new URLSearchParams({ ...form.hidden, [brandSel.name]: opt.value, [modelName]: v.modelo });
-  const action = new URL(form.action || searchUrl, searchUrl).href;
-  const aPath = new URL(action).pathname;
-  if (!(await allowed(aPath))) throw new IdaeError('robots', 'El robots.txt del IDAE no permite la consulta automática de esta ruta.');
-
-  let url = form.method === 'post' ? action : action + (action.includes('?') ? '&' : '?') + params;
-  let init = form.method === 'post' ? { method: 'POST', body: params, headers: { 'content-type': 'application/x-www-form-urlencoded' } } : {};
-  const all = []; let seenTable = false, pages = 0, sawEmpty = false;
-  while (url && pages < MAX_PAGES) {
-    const r = await http(url, init); pages++;
-    if (!r.ok) throw new IdaeError('conexion', `El IDAE respondió HTTP ${r.status} a la búsqueda.`);
-    const h = await r.text(), res = parseResults(h);
-    if (!res.recognized) throw new IdaeError('formato', 'La respuesta del IDAE no tiene un formato de resultados reconocible.');
-    if (res.empty) sawEmpty = true;
-    if (res.rows.length || res.columns.length) seenTable = true;
-    if (res.columns.length && !res.hasEtiquetaColumn) {
-      // Los resultados no traen la etiqueta; se necesitaría abrir cada ficha: no se asume nada.
-      all.push(...res.rows.map((x) => ({ ...x, etiqueta: null })));
-    } else all.push(...res.rows);
-    url = nextPage(h, r.url || action); init = {};
+  const ses = await abrirSesion();
+  if (diagnose) {
+    const m = ses.marcas.find((o) => norm(o.text) === norm(v?.marca));
+    const out = { token: true, cookies: !!ses.cookies, marcas: ses.marcas.length, marca: m || null };
+    if (m) {
+      const modelos = await ajax(ses, { campo: 'modelo', id: m.id });
+      out.modelos = Array.isArray(modelos) ? modelos.length : 'no es lista';
+      const mo = Array.isArray(modelos) && modelos.find((o) => norm(o.ds) === norm(v?.modelo));
+      if (mo) {
+        const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: m.id, modelo: mo.id }).toString();
+        const raw = await ajax(ses, listadoParams(ses, 'wltp', filtros));
+        out.listadoClaves = Object.keys(raw || {}); out.listadoMuestra = (raw?.data || []).slice(0, 2); out.recordsFiltered = raw?.recordsFiltered;
+      }
+    }
+    return out;
   }
-  if (url) throw new IdaeError('incompleto', `La búsqueda en el IDAE tiene más de ${MAX_PAGES} páginas; no se pudo completar y no se afirma ausencia.`);
-  if (!seenTable && !sawEmpty) throw new IdaeError('formato', 'Respuesta del IDAE sin resultados ni mensaje de «sin resultados».');
-  return { found: all.some((r) => exactMatch(r, v)), rows: all, completa: true, paginas: pages,
-    match: all.filter((r) => exactMatch(r, v)) };
+
+  const marca = ses.marcas.find((o) => norm(o.text) === norm(v.marca));
+  if (!marca) return { found: false, match: [], rows: [], motivo: `La marca «${v.marca}» no figura en el desplegable de marcas del IDAE.` };
+  const modelos = await ajax(ses, { campo: 'modelo', id: marca.id });
+  if (!Array.isArray(modelos)) throw new IdaeError('formato', 'La lista de modelos del IDAE no tiene el formato esperado.');
+  const ids = modelos.filter((o) => norm(o.ds) === norm(v.modelo));
+  if (!ids.length) return { found: false, match: [], rows: [], motivo: `El modelo «${v.modelo.trim()}» no figura entre los ${modelos.length} modelos de ${v.marca} en el IDAE.` };
+
+  const rows = [];
+  for (const mo of ids) {
+    const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: marca.id, modelo: mo.id }).toString();
+    for (const ciclo of ['wltp', 'elec']) {
+      const { rows: rs, total } = parseListado(await ajax(ses, listadoParams(ses, ciclo, filtros)), ciclo);
+      if (total > rs.length) throw new IdaeError('incompleto', `El IDAE devuelve ${total} filas y solo se leyeron ${rs.length}; no se afirma ausencia.`);
+      rows.push(...rs);
+    }
+  }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const uniq = [...byId.values()];
+  const cand = uniq.filter((r) => compara(r, v));
+  const exactas = cand.filter((r) => compara(r, v) === 'exacta');
+  if (!cand.length) return { found: false, match: [], rows: uniq, motivo: `Búsqueda completa en el IDAE: ${uniq.length} versiones de ${v.marca} ${v.modelo.trim()}, ninguna con la versión «${v.version.trim()}».` };
+  if (!exactas.length) throw new IdaeError('ambiguo', `El IDAE tiene «${cand[0].nombre}» pero con consumos/emisiones distintos a los de tu base; no se asigna etiqueta.`);
+  if (exactas.length > MAX_DETAIL) throw new IdaeError('ambiguo', `Hay ${exactas.length} filas idénticas en el IDAE; no se puede elegir una con seguridad.`);
+
+  // Verificación con la ficha oficial (MTMA, motorización y etiqueta)
+  const match = [];
+  for (const r of exactas) {
+    const d = parseDetalle(await ajax(ses, { campo: 'detalle', id: r.id }));
+    if (d.mtma != null && v.mtma != null && Math.abs(d.mtma - v.mtma) > 0.5) continue;
+    if (d.motorizacion && v.motorizacion && norm(d.motorizacion) !== norm(v.motorizacion)) continue;
+    match.push({ ...r, etiqueta: d.etiqueta || r.etiqueta, etiquetaListado: r.etiqueta, etiquetaFicha: d.etiqueta });
+  }
+  if (!match.length) throw new IdaeError('ambiguo', 'La versión existe en el IDAE pero la ficha oficial (MTMA o motorización) no coincide con la de tu base; no se asigna etiqueta.');
+  if (match.some((m) => m.etiquetaListado && m.etiquetaFicha && m.etiquetaListado !== m.etiquetaFicha))
+    throw new IdaeError('ambiguo', 'El listado y la ficha del IDAE indican etiquetas distintas; no se asigna ninguna.');
+  return { found: true, match, rows: uniq, paginas: 1 };
 }
