@@ -172,6 +172,14 @@ export async function consultarIdae(v, { diagnose = false } = {}) {
         const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: m.id, modelo: mo.id }).toString();
         const raw = await ajax(ses, listadoParams(ses, 'wltp', filtros));
         out.listadoClaves = Object.keys(raw || {}); out.listadoMuestra = (raw?.data || []).slice(0, 2); out.recordsFiltered = raw?.recordsFiltered;
+        const el = await ajax(ses, listadoParams(ses, 'elec', filtros));
+        out.elecClaves = Object.keys(el || {}); out.elecMuestra = (el?.data || []).slice(0, 2); out.elecRecordsFiltered = el?.recordsFiltered;
+        const first = (el?.data || [])[0] || (raw?.data || [])[0];
+        if (first) {
+          const det = await ajax(ses, { campo: 'detalle', id: String(first[first.length - 1]).replace(/\D/g, '') });
+          out.detalleClaves = Object.keys(det || {}); out.detalleParseado = parseDetalle(det);
+          out.detalleFilas = [...String(det?.cuerpo || '').matchAll(/<td[^>]*class=["']titulo["'][^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => [strip(m[1]), strip(m[2]) || String(m[2]).slice(0, 120)]);
+        }
       }
     }
     return out;
