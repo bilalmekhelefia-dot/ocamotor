@@ -56,6 +56,8 @@ r=await call({marca:'TESLA',modelo:'Model X',version:'Autonomía estándar',moto
 t('Tesla estándar → ENCONTRADA',r.estado=='ETIQUETA_ENCONTRADA'&&r.sinClasificacion);
 r=await call({marca:'TESLA',modelo:'Model X',version:'Gran autonomía',motorizacion:'Eléctricos puros',mtma:3040,consumo_elec:21.5,autonomia:300});
 t('Tesla con autonomía distinta → NO_COMPROBADO',r.estado=='NO_COMPROBADO'&&!r.etiqueta);
+r=await call({marca:'TESLA',modelo:'Model X',version:'Autonomía estándar',motorizacion:'Eléctricos puros',mtma:2985,consumo_elec:228,autonomia:377});
+t('consumo con coma perdida (228 en vez de 22,8) → ENCONTRADA',r.estado=='ETIQUETA_ENCONTRADA');
 r=await call({marca:'TESLA',modelo:'Model X',version:'Plaid',motorizacion:'Eléctricos puros'});
 t('Tesla versión inexistente → NO_APARECE',r.estado=='NO_APARECE');
 mode='down';r=await call({...B,modelo:'116d',version:'N1',motorizacion:'Gasóleo'});t('IDAE caído → NO_COMPROBADO conexión',r.estado=='NO_COMPROBADO'&&r.tipo=='conexion');

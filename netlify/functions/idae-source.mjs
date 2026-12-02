@@ -150,6 +150,9 @@ export function parseDetalle(resp) {
 // El «Nombre» del IDAE = Marca + Modelo + Versión (comprobado: «BMW 116 31GE» ↔ BMW / 116 / 31GE en la base propia).
 export const nombreEsperado = (v) => norm([v.marca, v.modelo, v.version].join(' '));
 const casi = (a, b, tol) => a == null || b == null || Math.abs(a - b) <= tol;
+// En la base propia muchos consumos eléctricos perdieron la coma decimal (14,9 → 149). Se acepta ×1, ×10 o ×100;
+// el resto de datos (nombre, MTMA, autonomía) siguen exigiéndose exactos, así que no se confunden versiones.
+const casiEsc = (a, b, tol) => a == null || b == null || [1, 10, 100].some((k) => Math.abs(a * k - b) <= tol * k);
 
 // Devuelve 'exacta' | 'nombre' (mismo nombre pero cifras distintas) | null
 export function compara(row, v) {
@@ -158,7 +161,7 @@ export function compara(row, v) {
   const ok = row.ciclo === 'wltp'
     ? casi(cmin, v.consumo_min, 0.06) && casi(cmax, v.consumo_max, 0.06) && casi(emin, v.co2_min, 0.6) && casi(emax, v.co2_max, 0.6)
     : (row.n.length >= 6
-      ? casi(row.n[2], v.mtma, 0.5) && casi(row.n[3], v.consumo_elec, 0.06) && casi(row.n[5], v.autonomia, 1.01)   // MTMA, kWh/100km, autonomía km
+      ? casi(row.n[2], v.mtma, 0.5) && casiEsc(row.n[3], v.consumo_elec, 0.06) && casi(row.n[5], v.autonomia, 1.01)   // MTMA, kWh/100km, autonomía km
       : true);
   return ok ? 'exacta' : 'nombre';
 }
@@ -172,6 +175,7 @@ export async function consultarIdae(v, { diagnose = false } = {}) {
     if (m) {
       const modelos = await ajax(ses, { campo: 'modelo', id: m.id });
       out.modelos = Array.isArray(modelos) ? modelos.length : 'no es lista';
+      if (Array.isArray(modelos)) out.listaModelos = modelos.map((o) => o.ds).slice(0, 400);
       const mo = Array.isArray(modelos) && modelos.find((o) => norm(o.ds) === norm(v?.modelo));
       if (mo) {
         const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: m.id, modelo: mo.id }).toString();
