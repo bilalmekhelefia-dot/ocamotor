@@ -379,21 +379,21 @@ let reg={};try{reg=JSON.parse(localStorage.getItem(LS)||'{}')}catch(e){}
 const save=()=>{try{localStorage.setItem(LS,JSON.stringify(reg))}catch(e){}};
 const col=p=>C.find(c=>c.n.startsWith(p));
 function veh(i){const g=p=>{const c=col(p);return c?(val(c,i)||''):''},n=p=>{const c=col(p);if(!c)return null;const x=c.a[i];return x===x?x:null};
- return{marca:g('Marca'),modelo:g('Modelo'),version:g('Versi'),categoria:g('Categor'),motorizacion:g('Motori'),combustible:g('Combustible'),mtma:n('MTMA'),co2_wltp:n('Emisiones CO2 WLTP máx'),consumo_min:n('Consumo WLTP mín'),consumo_max:n('Consumo WLTP máx'),co2_min:n('Emisiones CO2 WLTP mín'),co2_max:n('Emisiones CO2 WLTP máx')}}
+ return{marca:g('Marca'),modelo:g('Modelo'),version:g('Versi'),categoria:g('Categor'),motorizacion:g('Motori'),combustible:g('Combustible'),mtma:n('MTMA'),co2_wltp:n('Emisiones CO2 WLTP máx'),consumo_elec:n('Consumo eléctrico'),autonomia:n('Autonomía eléctrica'),consumo_min:n('Consumo WLTP mín'),consumo_max:n('Consumo WLTP máx'),co2_min:n('Emisiones CO2 WLTP mín'),co2_max:n('Emisiones CO2 WLTP máx')}}
 const kOf=v=>[v.marca,v.modelo,v.version,v.categoria,v.motorizacion,v.combustible,v.mtma,v.co2_wltp].map(x=>norm(x==null?'':x)).join('|');
 function titulo(r){return r.estado=='NO_COMPROBADO'&&r.tipo=='conexion'?'ERROR DE CONEXIÓN CON EL IDAE':TXT[r.estado]}
 function box(r,busy){
  if(busy)return'<dt>Etiqueta energética (IDAE)</dt><dd><span class="idb">Comprobando en el IDAE…</span></dd>';
  const f=r.fecha?new Date(r.fecha).toLocaleDateString('es-ES'):'';
  return`<dt>Etiqueta energética (IDAE)</dt><dd><span class="idb ${CLS[r.estado]}">${esc(titulo(r))}</span>`+
-  (r.estado=='ETIQUETA_ENCONTRADA'?`<span class="idl" aria-label="Etiqueta ${esc(r.etiqueta)}">${esc(r.etiqueta)}</span>`:'')+(r.estado=='ETIQUETA_ENCONTRADA'&&r.idaeId?`<a class="idm" href="https://coches.idae.es/print/etiqueta/${encodeURIComponent(r.idaeId)}" target="_blank" rel="noopener">Ver etiqueta oficial en el IDAE</a>`:'')+
+  (r.estado=='ETIQUETA_ENCONTRADA'?(r.sinClasificacion?`<span class="idm"><b>Sin clasificación A–G</b> en el IDAE</span>`:`<span class="idl" aria-label="Etiqueta ${esc(r.etiqueta)}">${esc(r.etiqueta)}</span>`)+((r.datos||[]).length?`<span class="idm">${(r.datos||[]).map(x=>esc(x[0])+': '+esc(x[1])).join(' · ')}</span>`:''):'')+(r.estado=='ETIQUETA_ENCONTRADA'&&r.idaeId?`<a class="idm" href="https://coches.idae.es/print/etiqueta/${encodeURIComponent(r.idaeId)}" target="_blank" rel="noopener">Ver etiqueta oficial en el IDAE</a>`:'')+
   `<span class="idm">${esc(r.motivo||'')}${f?` · Consulta: ${f}`:''}${r.fuente?` · Fuente: ${esc(r.fuente)}`:''}</span>`+
   (r.estado=='NO_COMPROBADO'?'<button type="button" class="idr" data-idre>Reintentar</button>':'')+'</dd>'}
 async function ask(v,force){
  try{const r=await fetch(EP,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({vehiculo:v,force:!!force})});
   if(!r.ok&&r.status!=429&&r.status!=400)throw 0;const j=await r.json();if(!j.estado)return{estado:'NO_COMPROBADO',tipo:'conexion',motivo:j.error||'Respuesta no válida del servicio de comprobación.'};return j}
  catch(e){return{estado:'NO_COMPROBADO',tipo:'conexion',motivo:'No se pudo contactar con el servicio de comprobación del IDAE. El vehículo se muestra con normalidad.'}}}
-function put(k,r){if(r.estado!='NO_COMPROBADO'){reg[k]={estado:r.estado,etiqueta:r.etiqueta,idaeId:r.idaeId,motivo:r.motivo,fecha:r.fecha,fuente:r.fuente};save()}}
+function put(k,r){if(r.estado!='NO_COMPROBADO'){reg[k]={estado:r.estado,etiqueta:r.etiqueta,sinClasificacion:r.sinClasificacion,datos:r.datos,idaeId:r.idaeId,motivo:r.motivo,fecha:r.fecha,fuente:r.fuente};save()}}
 let tok=0;
 const _open=openCar;
 openCar=function(i){_open(i);
@@ -407,7 +407,7 @@ function paintBadges(){
  document.querySelectorAll('#list .card[data-i],#fres .card[data-i]').forEach(c=>{
   const r=reg[kOf(veh(+c.dataset.i))],old=c.querySelector('.idb');if(old)old.remove();if(!r)return;
   const t=[...c.children].find(x=>x.classList&&x.classList.contains('tg'));if(!t)return;
-  const s=document.createElement('span');s.className='idb '+CLS[r.estado];s.textContent=r.estado=='ETIQUETA_ENCONTRADA'?'Etiqueta IDAE: '+r.etiqueta:TXT[r.estado];t.appendChild(s)})}
+  const s=document.createElement('span');s.className='idb '+CLS[r.estado];s.textContent=r.estado=='ETIQUETA_ENCONTRADA'?(r.sinClasificacion?'IDAE: sin clasificación':'Etiqueta IDAE: '+r.etiqueta):TXT[r.estado];t.appendChild(s)})}
 ['#list','#fres'].forEach(s=>{const n=$(s);if(n)new MutationObserver(()=>{paintBadges()}).observe(n,{childList:true})});
 })();
 </script>

@@ -15,7 +15,7 @@ export const IDAE_BASE = () => (process.env.IDAE_BASE || 'https://coches.idae.es
 const SEARCH_PATH = '/base-datos/marca-y-modelo';
 const AJAX_PATH = '/ajax';
 const MAX_ROWS = Number(process.env.IDAE_MAX_ROWS || 500);
-const MAX_DETAIL = Number(process.env.IDAE_MAX_DETAIL || 6);
+const MAX_DETAIL = Number(process.env.IDAE_MAX_DETAIL || 10);
 const TIMEOUT_MS = Number(process.env.IDAE_TIMEOUT_MS || 12000);
 const UA = process.env.IDAE_USER_AGENT || 'OCAmotor-etiquetas/1.0 (consulta puntual y cacheada; configurar IDAE_USER_AGENT con un contacto)';
 
@@ -119,6 +119,7 @@ function listadoParams(ses, ciclo, filtros) {
 
 export function letraDe(html) {
   const s = String(html ?? '');
+  if (/Sin\s+clasificaci[oó]n/i.test(s) || /\/S\.(?:gif|png|svg)\b/i.test(s)) return 'SIN'; // el IDAE no clasifica a los eléctricos puros
   const m = s.match(/Clasificaci[oó]n:\s*([A-G]\+?)\b/i) || s.match(/\/([A-G])\.(?:gif|png|svg)\b/i) || strip(s).match(/^([A-G]\+?)$/i);
   return m ? m[1].toUpperCase() : null;
 }
@@ -140,7 +141,9 @@ export function parseDetalle(resp) {
   for (const m of cuerpo.matchAll(/<td[^>]*class=["']titulo["'][^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi)) campos[norm(strip(m[1]))] = { txt: strip(m[2]), raw: m[2] };
   const g = (k) => campos[norm(k)];
   return { nombre: g('Nombre')?.txt ?? null, motorizacion: g('Motorización')?.txt ?? null, mtma: num(g('MTMA')?.txt),
-    etiqueta: letraDe(g('Clasificación por Consumo Relativo')?.raw), titulo: strip(resp?.titulo ?? '') };
+    etiqueta: letraDe(g('Clasificación por Consumo Relativo')?.raw), titulo: strip(resp?.titulo ?? ''),
+    datos: ['Autonomía eléctrica', 'Consumo eléctrico', 'Capacidad de batería', 'Consumo medio mixto según ciclo WLTP', 'Emisiones según ciclo WLTP', 'Potencia', 'Cilindrada']
+      .map((k) => [k, g(k)?.txt]).filter(([, t]) => t && !/^0([,.]0+)?\s*(cv|kw|km|cm)/i.test(t)), nombreCampos: Object.keys(campos).length };
 }
 
 // ---------- coincidencia exacta ----------
@@ -154,7 +157,9 @@ export function compara(row, v) {
   const [cmin, cmax, emin, emax] = row.n; // ciclo wltp: consumo mín/máx y emisiones mín/máx
   const ok = row.ciclo === 'wltp'
     ? casi(cmin, v.consumo_min, 0.06) && casi(cmax, v.consumo_max, 0.06) && casi(emin, v.co2_min, 0.6) && casi(emax, v.co2_max, 0.6)
-    : true;
+    : (row.n.length >= 6
+      ? casi(row.n[2], v.mtma, 0.5) && casi(row.n[3], v.consumo_elec, 0.06) && casi(row.n[5], v.autonomia, 1.01)   // MTMA, kWh/100km, autonomía km
+      : true);
   return ok ? 'exacta' : 'nombre';
 }
 
@@ -215,7 +220,7 @@ export async function consultarIdae(v, { diagnose = false } = {}) {
     const d = parseDetalle(await ajax(ses, { campo: 'detalle', id: r.id }));
     if (d.mtma != null && v.mtma != null && Math.abs(d.mtma - v.mtma) > 0.5) continue;
     if (d.motorizacion && v.motorizacion && norm(d.motorizacion) !== norm(v.motorizacion)) continue;
-    match.push({ ...r, etiqueta: d.etiqueta || r.etiqueta, etiquetaListado: r.etiqueta, etiquetaFicha: d.etiqueta });
+    match.push({ ...r, etiqueta: d.etiqueta || r.etiqueta, etiquetaListado: r.etiqueta, etiquetaFicha: d.etiqueta, datos: d.datos });
   }
   if (!match.length) throw new IdaeError('ambiguo', 'La versión existe en el IDAE pero la ficha oficial (MTMA o motorización) no coincide con la de tu base; no se asigna etiqueta.');
   if (match.some((m) => m.etiquetaListado && m.etiquetaFicha && m.etiquetaListado !== m.etiquetaFicha))
