@@ -129,7 +129,7 @@ export function parseListado(json, ciclo) {
   const rows = json.data.map((r) => {
     if (!Array.isArray(r) || r.length < 3) throw new IdaeError('formato', 'Fila de listado del IDAE con formato inesperado.');
     const id = String(r[r.length - 1]).replace(/\D/g, '');
-    return { id, ciclo, nombre: strip(r[0]), etiqueta: letraDe(r[1]), n: r.slice(2, -1).map(num) };
+    return { id, ciclo, nombre: strip(r[0]), etiqueta: letraDe(r[1]), n: r.slice(2, -1).map(num), raw: r.slice(2, -1).map(strip) };
   });
   return { rows, total: Number(json.recordsFiltered ?? json.recordsTotal ?? rows.length) };
 }
@@ -258,5 +258,21 @@ export async function catalogoMarca(nombreMarca) {
   const ids = new Set([...por.wltp.keys(), ...por.elec.keys()]);
   const rows = [...ids].map((id) => { const e = por.elec.get(id), w = por.wltp.get(id), base = e || w;
     return { id, nombre: base.nombre, e: (e && e.etiqueta) || (w && w.etiqueta) || null, c: e ? 'elec' : 'wltp', n: base.n, w: w ? w.n : null }; });
-  return { marca: marca.text, rows };
+  // Nombre = Marca + Modelo + Versión: se separa con la lista oficial de modelos de la marca (el modelo más largo que encaje).
+  let modelos = []; try { const m = await ajax(ses, { campo: 'modelo', id: marca.id }); if (Array.isArray(m)) modelos = m.map((o) => String(o.ds || '').trim()).filter(Boolean); } catch { /* sin lista: modelo = primera palabra */ }
+  const mt = modelos.map((m) => ({ m, t: norm(m).split(' ').filter(Boolean) })).sort((a, b) => b.t.length - a.t.length);
+  const bt = norm(marca.text).split(' ').filter(Boolean);
+  const out = rows.map((r) => {
+    const w = r.nombre.split(/\s+/).filter(Boolean), nw = w.map((x) => norm(x));
+    let i = 0; if (bt.every((t, k) => nw[k] === t)) i = bt.length;
+    const rest = w.slice(i), nr = nw.slice(i);
+    const hit = mt.find((x) => x.t.length && x.t.length <= nr.length && x.t.every((t, k) => nr[k] === t));
+    const n = hit ? hit.t.length : Math.min(1, rest.length);
+    const e = por.elec.get(r.id);
+    return { ...r, mo: rest.slice(0, n).join(' ') || marca.text, ve: rest.slice(n).join(' '),
+      mt: e ? (e.raw[0] || '') : 'Combustión / híbrido (ciclo WLTP)', ca: e ? (e.raw[1] || '') : '' };
+  });
+  return { marca: marca.text, rows: out };
 }
+
+export async function listaMarcas() { const ses = await abrirSesion(); return ses.marcas.map((m) => m.text); }

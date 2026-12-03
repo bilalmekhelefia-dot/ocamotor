@@ -140,6 +140,19 @@ aside.open{transform:none}
 @keyframes irv{0%{transform:translate(0,0) rotate(0)}25%{transform:translate(-3px,2px) rotate(-.4deg)}50%{transform:translate(2px,-2px) rotate(.4deg)}75%{transform:translate(-2px,-1px) rotate(-.2deg)}}
 @keyframes iid{0%{transform:translate(0,0)}50%{transform:translate(1px,-1px)}}
 @media(prefers-reduced-motion:reduce){#oca-intro{display:none}}
+
+#oca-tabs{max-width:1500px;margin:12px auto 0;padding:0 14px}
+#oca-tabs .tw{display:inline-flex;background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:4px;gap:4px}
+#oca-tabs .tw button{border:0;background:none;color:var(--mut);font:700 17px var(--hd);letter-spacing:.03em;padding:8px 18px;border-radius:9px;cursor:pointer;text-transform:uppercase}
+#oca-tabs .tw button small{display:block;font:500 11px var(--bd);text-transform:none;letter-spacing:0;opacity:.8}
+#oca-tabs .tw button.on{background:var(--red);color:#fff}
+#oca-tabs .tw button:disabled{opacity:.5;cursor:wait}
+#oca-st{margin-top:10px;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:10px 14px;font-size:14px;color:var(--mut)}
+#oca-st .er{color:var(--red);font-weight:600}
+#oca-st .pb{height:6px;background:var(--soft);border-radius:4px;margin:8px 0;overflow:hidden}
+#oca-st .pb i{display:block;height:100%;background:var(--red);transition:width .3s}
+#oca-st .mm{display:block;font-size:12px}
+#oca-st .lnk{margin-left:8px}
 </style>
 </head>
 <body>
@@ -437,7 +450,7 @@ function matchCat(i){const v=veh(i),c=CAT[nz(v.marca)];if(!c||c.estado!='ok')ret
   else m=rs.length?{t:'dif'}:{t:'no'}}
  MEMO.set(i,m);return m}
 function partition(){const a=[],b=[];for(let p=0;p<R.length;p++){const i=R[p],m=matchCat(i);(m&&m.t=='no'?b:a).push(i)}R.set(a.concat(b))}
-function paintBadges(){
+function paintBadges(){if(window.__IM)return;
  document.querySelectorAll('#list .card[data-i],#fres .card[data-i]').forEach(c=>{
   const i=+c.dataset.i,old=c.querySelector('.idb');if(old)old.remove();
   const r=reg[kOf(veh(i))];let cls,txt,tit='';
@@ -449,7 +462,7 @@ function paintBadges(){
   const t=[...c.children].find(x=>x.classList&&x.classList.contains('tg'));if(!t)return;
   const s=document.createElement('span');s.className='idb '+cls;s.textContent=txt;if(tit)s.title=tit;t.appendChild(s)})}
 const _render=render;
-render=function(){const b=brandsR();let note='';
+render=function(){if(window.__IM){_render();return}const b=brandsR();let note='';
  if(b.length>4)note='Elige una marca para ver cuáles están en el IDAE';
  else if(b.length){b.forEach(loadCat);const st=b.map(x=>CAT[nz(x)]);
   if(st.some(c=>c.estado=='cargando'))note='Consultando el IDAE…';
@@ -457,6 +470,104 @@ render=function(){const b=brandsR();let note='';
   else if(!R._p){R._p=1;partition();S.page=0}}
  _render();if(note)$('#cnt').insertAdjacentHTML('beforeend',' <span>· '+esc(note)+'</span>');paintBadges()};
 ['#list','#fres'].forEach(s=>{const n=$(s);if(n)new MutationObserver(()=>{paintBadges()}).observe(n,{childList:true})});
+})();
+</script>
+<script>
+/* === Pestañas IDAE | Excel: «IDAE» = copia del catálogo oficial con la misma interfaz; «Excel» = la base propia sin cambios === */
+(()=>{
+const DBN='oca_idae_cat',TTL=7*864e5;let mode='excel',ST={},busy=false,stop=false,cat=null;
+const bar=document.createElement('div');bar.id='oca-tabs';
+bar.innerHTML='<div class="tw"><button data-m="idae" disabled>IDAE <small>Catálogo oficial</small></button><button data-m="excel" class="on" disabled>Excel <small>Mi base de datos</small></button></div><div id="oca-st" hidden></div>';
+const wrap=document.querySelector('.wrap');wrap.parentNode.insertBefore(bar,wrap);
+const stEl=bar.querySelector('#oca-st'),tb=[...bar.querySelectorAll('button[data-m]')];
+const say=(h)=>{stEl.hidden=!h;stEl.innerHTML=h||''};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// ---- caché local (IndexedDB) ----
+const idb=()=>new Promise((ok,ko)=>{try{const q=indexedDB.open(DBN,1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error)}catch(e){ko(e)}});
+const idbGet=async()=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('k').objectStore('k').get('v1');q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)})}catch(e){return null}};
+const idbSet=async(v)=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,'v1');t.oncomplete=r;t.onerror=r})}catch(e){}};
+async function api(u){for(let t=0;t<4;t++){let r;try{r=await fetch(u)}catch(e){await wait(1500);continue}
+ if(r.status==429){await wait(15000);continue}
+ try{return await r.json()}catch(e){return{estado:'ERROR',motivo:'Respuesta no válida (¿funciones de Netlify desplegadas?)'}}}
+ return{estado:'ERROR',motivo:'Sin conexión con el servidor o demasiadas consultas.'}}
+// ---- construir el conjunto de datos con el mismo formato que usa el buscador ----
+function buildD(brands){
+ const R=[];for(const b in brands)for(const r of brands[b])R.push([b,r]);
+ const dict=a=>{const m=new Map(),d=[],v=a.map(x=>{if(x==null||x==='')return -1;let k=m.get(x);if(k==null){k=d.length;m.set(x,k);d.push(x)}return k});return{d,v}};
+ const txt=(n,t,f)=>({n,t,...dict(R.map(f))}),nu=(n,f)=>({n,t:'n',v:R.map(x=>{const y=f(x[1]);return y==null||y!==y?null:y})});
+ const el=x=>x.c==='elec',lab=x=>x.e==='SIN'?'Sin clasificación':x.e||'Sin dato';
+ const W=x=>x.c==='elec'?x.w:x.n;
+ const out={cols:[txt('Marca','c',x=>x[0]),txt('Modelo','x',x=>x[1].mo),txt('Versión / Descripción','x',x=>x[1].ve||''),
+  txt('Categoría','c',x=>x[1].ca||''),txt('Motorización','c',x=>x[1].mt||''),txt('Etiqueta energética IDAE','c',x=>lab(x[1])),
+  nu('MTMA (kg)',x=>el(x)?x.n[2]:null),nu('Consumo WLTP mín (l/100km)',x=>(W(x)||[])[0]),nu('Consumo WLTP máx (l/100km)',x=>(W(x)||[])[1]),
+  nu('Emisiones CO2 WLTP mín (g/km)',x=>(W(x)||[])[2]),nu('Emisiones CO2 WLTP máx (g/km)',x=>(W(x)||[])[3]),
+  nu('Autonomía eléctrica (km)',x=>el(x)?x.n[5]:null),nu('Consumo eléctrico (kWh/100km)',x=>el(x)?x.n[3]:null),
+  nu('Potencia eléctrica (kW)',x=>el(x)?x.n[4]:null),nu('Capacidad de batería (kWh)',x=>el(x)?x.n[6]:null),
+  txt('Nº de ficha IDAE','x',x=>x[1].id)]};
+ out.cols=out.cols.filter(c=>c.t!='n'||c.v.some(x=>x!=null));return out;
+}
+// ---- cambio de conjunto de datos ----
+function reset(){S.q='';S.sel=C.map(()=>null);S.rg={};S.sort=-1;S.dir=1;S.page=0;K={};const q=$('#q');if(q)q.value=''}
+function show(s){C=s.C;N=s.N;H=s.H;M=s.M;reset();buildFilters();buildSort();
+ const o=$('#sel option[value="-1"]');if(o)o.textContent=mode=='idae'?'Orden del IDAE':'Orden original del Excel';run()}
+function startIdae(D){if(!$('#ld')){const l=document.createElement('div');l.id='ld';l.hidden=true;document.body.appendChild(l)}
+ M=[];S.sort=-1;S.dir=1;K={};init(D);
+ M=[];[['Emisiones CO2 WLTP máx','CO₂ WLTP'],['Consumo WLTP máx','Consumo WLTP'],['Autonomía eléctrica','Autonomía'],['MTMA','MTMA']].forEach(([p,l])=>{const ci=C.findIndex(c=>c.n.startsWith(p));if(ci>=0)M.push([ci,l,unit(C[ci].n)])});
+ const o=$('#sel option[value="-1"]');if(o)o.textContent='Orden del IDAE';
+ ST.idae={C,N,H,M};run()}
+function setMode(m){if(m===mode||!ST.excel)return;
+ mode=m;window.__IM=m=='idae'?1:0;tb.forEach(b=>b.classList.toggle('on',b.dataset.m==m));
+ ['#ndata','#nficha'].forEach(s=>{const b=$(s);if(b)b.style.display=m=='idae'?'none':''});
+ if(m=='idae')$('#nsearch').click(); document.body.classList.toggle('im',m=='idae');
+ if(m=='excel'){say('');show(ST.excel);return}
+ if(ST.idae){show(ST.idae);info();return}
+ if(cat&&Object.keys(cat.brands).length&&!busy&&cat.done){startIdae(buildD(cat.brands));info();return}
+ cargar(false)}
+const fd=t=>new Date(t).toLocaleDateString('es-ES');
+function info(){if(!cat)return;const n=C?N:0;say(`<span>Datos del <b>IDAE</b> (coches.idae.es) · ${fI.format(n)} vehículos · ${Object.keys(cat.brands).length} marcas · leído el ${fd(cat.fecha)}${cat.fallidas&&cat.fallidas.length?` · <b>${cat.fallidas.length} marcas sin leer</b> (${esc(cat.fallidas.slice(0,6).join(', '))}${cat.fallidas.length>6?'…':''})`:''}</span> <button class="lnk" id="oca-up">Actualizar desde el IDAE</button>`)}
+async function cargar(force){
+ if(busy)return;busy=true;stop=false;
+ try{
+  const prev=await idbGet();
+  cat=prev&&!force?prev:{fecha:Date.now(),brands:{},fallidas:[],done:false};
+  if(prev&&!force&&prev.done&&Date.now()-prev.fecha<TTL&&!prev.fallidas.length){busy=false;if(mode=='idae'){startIdae(buildD(cat.brands));info()}return}
+  if(force){cat={fecha:Date.now(),brands:{},fallidas:[],done:false}}
+  say('<span>Leyendo la lista de marcas del IDAE…</span>');
+  const mj=await api('/api/idae-catalogo?marcas=1');
+  if(mj.estado!='OK'){say(`<span class="er">No se pudo leer el IDAE: ${esc(mj.motivo||'error')}</span> <button class="lnk" id="oca-up">Reintentar</button>`);busy=false;return}
+  const todo=mj.marcas.filter(m=>force||!cat.brands[m]),total=mj.marcas.length;let hechas=total-todo.length,fallo=[];
+  const prog=()=>say(`<span>Descargando el catálogo del IDAE… <b>${hechas}</b> de ${total} marcas</span><div class="pb"><i style="width:${Math.round(hechas/total*100)}%"></i></div><span class="mm">La primera vez tarda unos minutos; después queda guardado en este navegador y en el servidor.</span> <button class="lnk" id="oca-view">Ver lo descargado ya</button>`);
+  prog();let idx=0,sinceSave=0;
+  const worker=async()=>{while(idx<todo.length&&!stop){const m=todo[idx++];const r=await api('/api/idae-catalogo?marca='+encodeURIComponent(m));
+    if(r.estado=='OK'&&Array.isArray(r.rows)){cat.brands[m]=r.rows;if(r.motivo)fallo.push(m)}else fallo.push(m);hechas++;prog();
+    if(++sinceSave>=10){sinceSave=0;await idbSet(cat)}}};
+  await Promise.all([worker(),worker(),worker()]);
+  // un segundo intento para las que fallaron
+  const again=fallo.filter(m=>!cat.brands[m]);fallo=[];
+  for(const m of again){if(stop)break;const r=await api('/api/idae-catalogo?marca='+encodeURIComponent(m));if(r.estado=='OK'&&Array.isArray(r.rows))cat.brands[m]=r.rows;else fallo.push(m)}
+  cat.fallidas=fallo;cat.fecha=Date.now();cat.done=!stop;await idbSet(cat);
+  busy=false;
+  if(mode=='idae'){if(ST.idae){ST.idae=null}startIdae(buildD(cat.brands));info()}
+ }catch(e){busy=false;say(`<span class="er">Error al cargar el IDAE: ${esc(e.message)}</span> <button class="lnk" id="oca-up">Reintentar</button>`)}}
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.m&&bar.contains(t))setMode(t.dataset.m);
+ else if(t.id=='oca-up'){ST.idae=null;cargar(true)}
+ else if(t.id=='oca-view'){stop=true;if(Object.keys(cat.brands).length){setTimeout(()=>{ST.idae=null;startIdae(buildD(cat.brands));info()},50)}}});
+// ---- etiqueta en las tarjetas y ficha (solo pestaña IDAE) ----
+const col=p=>C.find(c=>c.n.startsWith(p));
+function paintI(){if(mode!='idae')return;const lc=col('Etiqueta');if(!lc)return;
+ document.querySelectorAll('#list .card[data-i]').forEach(c=>{if(c.querySelector('.idb'))return;const v=val(lc,+c.dataset.i)||'Sin dato';
+  const t=c.querySelector('.t');if(!t)return;const s=document.createElement('span');s.className='idb '+(/^[A-G]/.test(v)&&v.length<3?'ok':'');s.textContent=v.length<3?'Etiqueta '+v:v;t.appendChild(s)})}
+const _r=render;render=function(){_r();paintI()};
+new MutationObserver(paintI).observe($('#list'),{childList:true});
+const _o=openCar;openCar=function(i){if(mode!='idae')return _o(i);
+ const mo=C.find(c=>c.n=='Modelo'),d=$('#dlg'),L=val(col('Etiqueta'),i)||'Sin dato',id=val(col('Nº de ficha'),i);
+ const big=L.length<3?L:(L=='Sin clasificación'?'Sin letra':'—');
+ d.innerHTML=`<div class="dh"><div><small>${esc(val(C[0],i)||'')} · IDAE</small><h2>${esc(val(mo,i)||'')}</h2></div><button aria-label="Cerrar" data-close>×</button></div><dl class="dg" style="margin:0"><div class="w idae"><dt>Etiqueta energética (IDAE)</dt><dd><span class="idl">${esc(big)}</span><span class="idm">${L.length<3?'Clasificación por consumo relativo publicada por el IDAE':esc(L)+(L=='Sin clasificación'?' (habitual en eléctricos puros)':'')} · ficha nº ${esc(id||'')}</span>${id?`<a href="https://coches.idae.es/print/etiqueta/${encodeURIComponent(id)}" target="_blank" rel="noopener">Ver etiqueta oficial en el IDAE</a>`:''}</dd></div>`+C.map(c=>{const v=val(c,i);return `<div class="${c.n.startsWith('Versi')?'w':''}"><dt>${esc(c.n)}</dt><dd class="${v==null?'no':''}">${v==null?'Sin dato en el IDAE':esc(v)}</dd></div>`}).join('')+'</dl>';
+ d.showModal()};
+// ---- activar cuando el buscador original ya ha cargado ----
+const t0=setInterval(()=>{if(typeof C!=='undefined'&&C&&!document.getElementById('ld')){clearInterval(t0);ST.excel={C,N,H,M};tb.forEach(b=>b.disabled=false);
+ idbGet().then(p=>{if(p&&p.done&&Date.now()-p.fecha<TTL){cat=p}})}},300);
 })();
 </script>
 <script>

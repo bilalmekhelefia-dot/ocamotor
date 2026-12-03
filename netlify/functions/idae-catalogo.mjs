@@ -1,7 +1,7 @@
 // Netlify Function v2: catálogo completo de UNA marca en el IDAE (nombres, versiones y clasificación publicados).
 //   GET /api/idae-catalogo?marca=BMW  ->  { estado:'OK', marca, total, fecha, rows:[{id,nombre,e,c,n}] }  |  { estado:'ERROR', motivo, tipo }
 // Se guarda en caché (memoria + Netlify Blobs) para no repetir consultas al IDAE. Nunca inventa filas.
-import { catalogoMarca, IdaeError, norm } from './idae-source.mjs';
+import { catalogoMarca, listaMarcas, IdaeError, norm } from './idae-source.mjs';
 
 const TTL_DIAS = Number(process.env.IDAE_CATALOG_DAYS || 7);
 const mem = new Map(), inflight = new Map(), hits = new Map();
@@ -9,11 +9,15 @@ const json = (o, s = 200, cache = 'no-store') => new Response(JSON.stringify(o),
 async function store() { try { const { getStore } = await import('@netlify/blobs'); return getStore({ name: 'idae-catalogo', consistency: 'strong' }); } catch { return null; } }
 
 export default async (req) => {
+  if (new URL(req.url).searchParams.get('marcas')) {
+    try { const m = await listaMarcas(); return json({ estado: 'OK', marcas: m }, 200, 'public, max-age=3600'); }
+    catch (e) { return json({ estado: 'ERROR', tipo: e instanceof IdaeError ? e.kind : 'conexion', motivo: e instanceof IdaeError ? e.message : 'Error técnico al leer las marcas del IDAE.' }); }
+  }
   const marca = new URL(req.url).searchParams.get('marca')?.slice(0, 80) || '';
   if (!marca.trim()) return json({ estado: 'ERROR', tipo: 'peticion', motivo: 'Falta la marca.' }, 400);
   const key = norm(marca).replace(/ /g, '_'), now = Date.now();
   const ip = req.headers.get('x-nf-client-connection-ip') || 'x', h = (hits.get(ip) || []).filter((t) => now - t < 60e3); h.push(now); hits.set(ip, h);
-  if (h.length > 30) return json({ estado: 'ERROR', tipo: 'limite', motivo: 'Demasiadas consultas; inténtalo en un minuto.' }, 429);
+  if (h.length > 90) return json({ estado: 'ERROR', tipo: 'limite', motivo: 'Demasiadas consultas; inténtalo en un minuto.' }, 429);
 
   let c = mem.get(key);
   if (!c) { const s = await store(); if (s) { try { c = await s.get(key, { type: 'json' }); } catch { /* sin caché persistente */ } } }
