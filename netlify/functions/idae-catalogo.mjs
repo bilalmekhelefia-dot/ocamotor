@@ -15,19 +15,19 @@ export default async (req) => {
   }
   const marca = new URL(req.url).searchParams.get('marca')?.slice(0, 80) || '';
   if (!marca.trim()) return json({ estado: 'ERROR', tipo: 'peticion', motivo: 'Falta la marca.' }, 400);
-  const key = 'v2_' + norm(marca).replace(/ /g, '_'), now = Date.now();
+  const key = 'v3_' + norm(marca).replace(/ /g, '_'), now = Date.now();
   const ip = req.headers.get('x-nf-client-connection-ip') || 'x', h = (hits.get(ip) || []).filter((t) => now - t < 60e3); h.push(now); hits.set(ip, h);
   if (h.length > 90) return json({ estado: 'ERROR', tipo: 'limite', motivo: 'Demasiadas consultas; inténtalo en un minuto.' }, 429);
 
   let c = mem.get(key);
   if (!c) { const s = await store(); if (s) { try { c = await s.get(key, { type: 'json' }); } catch { /* sin caché persistente */ } } }
-  if (c && now - Date.parse(c.fecha) < TTL_DIAS * 864e5) { mem.set(key, c); return json(c, 200, 'no-store'); }
+  if (c && c.ver === 3 && now - Date.parse(c.fecha) < TTL_DIAS * 864e5) { mem.set(key, c); return json(c, 200, 'no-store'); }
 
   let p = inflight.get(key);
   if (!p) { p = catalogoMarca(marca).finally(() => inflight.delete(key)); inflight.set(key, p); }
   try {
     const r = await p;
-    const out = { estado: 'OK', marca: r.marca, total: r.rows.length, fecha: new Date().toISOString(), rows: r.rows, motivo: r.motivo || null };
+    const out = { estado: 'OK', ver: 3, marca: r.marca, total: r.rows.length, fecha: new Date().toISOString(), rows: r.rows, motivo: r.motivo || null };
     mem.set(key, out); const s = await store(); if (s) { try { await s.setJSON(key, out); } catch { /* ok */ } }
     return json(out, 200, 'no-store');
   } catch (e) {
