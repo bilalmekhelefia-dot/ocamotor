@@ -476,6 +476,7 @@ render=function(){if(window.__IM){_render();return}const b=brandsR();let note=''
 <script>
 /* === Pestañas IDAE | Excel: «IDAE» = copia del catálogo oficial con la misma interfaz; «Excel» = la base propia sin cambios === */
 (()=>{
+try{indexedDB.deleteDatabase('oca_idae_cat')}catch(e){}
 const DBN='oca_idae_cat2',TTL=7*864e5;let mode='excel',ST={},busy=false,stop=false,cat=null;
 const bar=document.createElement('div');bar.id='oca-tabs';
 bar.innerHTML='<div class="tw"><button data-m="idae" disabled>IDAE <small>Catálogo oficial</small></button><button data-m="excel" class="on" disabled>Excel <small>Mi base de datos</small></button></div><div id="oca-st" hidden></div>';
