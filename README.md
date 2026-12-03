@@ -38,6 +38,12 @@ Buscador web de vehículos con base de datos propia (106.623 registros) y compro
 ## Listado de vehículos que no aparecen en el IDAE
 `GET /api/idae-check?estado=NO_APARECE` (con `x-admin-token` si está configurado).
 
+## IDAE primero, Excel como respaldo
+- Al elegir una marca (hasta 4 marcas a la vez), la web pide al IDAE su catálogo completo (`/api/idae-catalogo?marca=…`, en caché 7 días).
+- En el listado salen primero los vehículos que el IDAE publica, con su etiqueta; después los que solo están en el Excel, con la insignia «SOLO EN EL EXCEL» (la ficha dice «NO APARECE EN EL IDAE»).
+- Si el IDAE no responde, se muestra el Excel completo con el aviso «IDAE no disponible ahora». Nunca se oculta ni se sustituye un vehículo.
+- Con muchas marcas a la vez no se consulta; hay que acotar por marca.
+
 ## Cómo consulta al IDAE
 Reproduce las llamadas internas de la web del IDAE (sesión + token, `POST /ajax` con `modelo`, `listado` y `detalle`). El «Nombre» del IDAE es Marca + Modelo + Versión, igual que en la base propia. Solo da etiqueta si coinciden nombre, consumos/emisiones, MTMA y motorización; ante cualquier duda devuelve «No se ha podido comprobar».
 

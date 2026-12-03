@@ -83,7 +83,7 @@ export function parsePage(html) {
   return { token, marcas, tipo };
 }
 
-async function abrirSesion() {
+export async function abrirSesion() {
   if (!(await allowed(SEARCH_PATH)) || !(await allowed(AJAX_PATH)))
     throw new IdaeError('robots', 'El robots.txt del IDAE no permite la consulta automática de estas rutas.');
   const r = await http(IDAE_BASE() + SEARCH_PATH, { headers: { accept: 'text/html' } });
@@ -95,7 +95,7 @@ async function abrirSesion() {
   return { ...page, cookies };
 }
 
-async function ajax(ses, data) {
+export async function ajax(ses, data) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(data)) body.set(k, v);
   const r = await http(IDAE_BASE() + AJAX_PATH, { method: 'POST', body,
@@ -107,8 +107,8 @@ async function ajax(ses, data) {
 
 // ---------- listado (DataTables en servidor) ----------
 const NCOLS = { wltp: 6, elec: 9 };
-function listadoParams(ses, ciclo, filtros) {
-  const p = { _token: ses.token, campo: 'listado', ciclo, filtros, draw: '1', start: '0', length: String(MAX_ROWS),
+export function listadoParams(ses, ciclo, filtros, start = 0, length = MAX_ROWS) {
+  const p = { _token: ses.token, campo: 'listado', ciclo, filtros, draw: '1', start: String(start), length: String(length),
     'search[value]': '', 'search[regex]': 'false', 'order[0][column]': '0', 'order[0][dir]': 'asc' };
   for (let i = 0; i < NCOLS[ciclo]; i++) {
     p[`columns[${i}][data]`] = String(i); p[`columns[${i}][name]`] = ''; p[`columns[${i}][searchable]`] = 'true';
@@ -230,4 +230,29 @@ export async function consultarIdae(v, { diagnose = false } = {}) {
   if (match.some((m) => m.etiquetaListado && m.etiquetaFicha && m.etiquetaListado !== m.etiquetaFicha))
     throw new IdaeError('ambiguo', 'El listado y la ficha del IDAE indican etiquetas distintas; no se asigna ninguna.');
   return { found: true, match, rows: uniq, paginas: 1 };
+}
+
+// ---------- catálogo completo de una marca (todas las versiones que publica el IDAE) ----------
+export async function catalogoMarca(nombreMarca) {
+  const ses = await abrirSesion();
+  const marca = ses.marcas.find((o) => norm(o.text) === norm(nombreMarca));
+  if (!marca) return { marca: null, rows: [], motivo: `La marca «${nombreMarca}» no figura en el desplegable de marcas del IDAE.` };
+  const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: marca.id, modelo: '' }).toString();
+  const todo = new Map();
+  for (const ciclo of ['wltp', 'elec']) {
+    const first = parseListado(await ajax(ses, listadoParams(ses, ciclo, filtros, 0, MAX_ROWS)), ciclo);
+    const got = new Map(first.rows.map((r) => [r.id, r]));
+    const size = first.rows.length;
+    if (first.total > size) {
+      if (!size) throw new IdaeError('incompleto', 'El IDAE no devolvió filas aunque indica más resultados.');
+      const starts = []; for (let st = size; st < first.total; st += size) starts.push(st);
+      if (starts.length > 60) throw new IdaeError('incompleto', `La marca tiene ${first.total} filas; demasiadas para leerla entera.`);
+      for (let i = 0; i < starts.length; i += 4)   // 4 peticiones a la vez, sin saturar al IDAE
+        for (const pg of await Promise.all(starts.slice(i, i + 4).map(async (st) => parseListado(await ajax(ses, listadoParams(ses, ciclo, filtros, st, MAX_ROWS)), ciclo))))
+          for (const r of pg.rows) got.set(r.id, r);
+    }
+    if (got.size < first.total) throw new IdaeError('incompleto', `Solo se leyeron ${got.size} de ${first.total} filas del IDAE (${ciclo}); no se afirma ausencia.`);
+    for (const [id, r] of got) todo.set(id, r);   // si un id sale en ambos ciclos manda el eléctrico (más datos)
+  }
+  return { marca: marca.text, rows: [...todo.values()].map((r) => ({ id: r.id, nombre: r.nombre, e: r.etiqueta, c: r.ciclo, n: r.n })) };
 }

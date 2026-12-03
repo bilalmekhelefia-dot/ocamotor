@@ -16,6 +16,9 @@ const srv=http.createServer((q,s)=>{hits++;
   if(c=='modelo'){s.end(JSON.stringify(p.get('id')=='8'?[{id:1,ds:'116'},{id:2,ds:'116d'},{id:3,ds:'118d'},{id:4,ds:'X1'}]:p.get('id')=='134'?[{id:9,ds:'Model X'}]:[]));return}
   if(c=='listado'){ if(mode=='rare'){s.end('{"x":1}');return}
    const f=new URLSearchParams(p.get('filtros')),mo=f.get('modelo'),ci=p.get('ciclo');
+   if(f.get('marca')=='8'&&mo==''){ if(mode=='cat-roto'){s.end(JSON.stringify({draw:1,recordsTotal:9,recordsFiltered:9,data:[]}));return}
+    const all=Object.entries(LIST).map(([n,r])=>[n,img(r[0]),r[1],r[2],r[3],r[4],r[5]]);const st=+p.get('start'),ln=Math.min(+p.get('length'),mode=='cat-pag'?2:500);
+    const tot=ci=='wltp'?all.length:0;s.end(JSON.stringify({draw:1,recordsTotal:tot,recordsFiltered:tot,data:ci=='wltp'?all.slice(st,st+ln):[]}));return}
    const names={1:['BMW 116 31GE'],2:['BMW 116d 7M71','BMW 116d 7M71 Manual'],3:['BMW 118d X'],4:[]}[mo]||[];
    if(f.get('marca')=='134'){const S=`<img src="/img/S.gif" title="Clasificación: Sin clasificación">`;const ev=[['TESLA  Model X Gran autonomía',548396,3040,'21.5','421.0','561.0','100.0'],['TESLA  Model X Gran autonomía',548397,3040,'21.5','421.0','561.0','100.0'],['TESLA  Model X Autonomía estándar',548400,2985,'22.8','350.0','377.0','75.0']];
    s.end(JSON.stringify({draw:1,recordsTotal:9,recordsFiltered:ev.length,data:ci=='wltp'?ev.map(e=>[e[0],S,'','','','',e[1]]):ev.map(e=>[e[0],S,'Eléctricos puros','M1',e[2],e[3],e[4],e[5],e[6],e[1]])}));return}
@@ -66,6 +69,13 @@ t('fallo no pisa resultado verificado',r.estado=='NO_COMPROBADO'&&r.ultimoResult
 mode='noform';r=await call({...B,modelo:'116d',version:'N2',motorizacion:'x'});t('HTML cambiado → NO_COMPROBADO formato',r.estado=='NO_COMPROBADO'&&r.tipo=='formato');
 mode='rare';r=await call({...B,modelo:'116d',version:'N3',motorizacion:'x'});t('JSON raro → NO_COMPROBADO formato (nunca NO_APARECE)',r.estado=='NO_COMPROBADO'&&r.tipo=='formato');
 mode='ok';const d=await(await h(new Request('http://x/api/idae-check?diagnose=1&marca=BMW&modelo=116'))).json();t('diagnóstico',d.ok&&d.token&&d.marcas==3&&d.listadoMuestra?.length==1);
+const cat=async(m)=>(await (await import('../netlify/functions/idae-catalogo.mjs')).default(new Request('http://x/api/idae-catalogo?marca='+encodeURIComponent(m)))).json();
+let k=await cat('BMW');t('catálogo BMW completo',k.estado=='OK'&&k.total==4&&k.rows.some(x=>x.nombre=='BMW 116 31GE'&&x.e=='C'));
+mode='cat-pag';let k2=await cat('Audi');t('marca sin filas en el simulado → catálogo vacío pero OK',k2.estado=='OK'&&k2.total==0);
+// paginación: se fuerza otra marca para saltar la caché del anterior
+const {catalogoMarca}=await import('../netlify/functions/idae-source.mjs');const k3=await catalogoMarca('BMW');t('catálogo paginado (2 en 2) sin perder filas',k3.rows.length==4);
+mode='cat-roto';let ok4=false;try{await catalogoMarca('BMW')}catch(e){ok4=e.kind=='incompleto'}t('catálogo incompleto → error, nunca «vacío válido»',ok4);
+mode='ok';
 srv.close();process.env.IDAE_BASE='http://127.0.0.1:1';
 r=await call({...B,modelo:'116d',version:'N4',motorizacion:'x'});t('sin red → NO_COMPROBADO conexión',r.estado=='NO_COMPROBADO'&&r.tipo=='conexion');
 t('clave estable',keyOf({marca:'BMW',modelo:'a'})==keyOf({marca:'bmw ',modelo:'A'}));

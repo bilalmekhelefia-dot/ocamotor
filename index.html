@@ -388,7 +388,7 @@ function box(r,busy){
  return`<dt>Etiqueta energética (IDAE)</dt><dd><span class="idb ${CLS[r.estado]}">${esc(titulo(r))}</span>`+
   (r.estado=='ETIQUETA_ENCONTRADA'?(r.sinClasificacion?`<span class="idm"><b>Sin clasificación A–G</b> en el IDAE</span>`:`<span class="idl" aria-label="Etiqueta ${esc(r.etiqueta)}">${esc(r.etiqueta)}</span>`)+((r.datos||[]).length?`<span class="idm">${(r.datos||[]).map(x=>esc(x[0])+': '+esc(x[1])).join(' · ')}</span>`:''):'')+(r.estado=='ETIQUETA_ENCONTRADA'&&r.idaeId?`<a class="idm" href="https://coches.idae.es/print/etiqueta/${encodeURIComponent(r.idaeId)}" target="_blank" rel="noopener">Ver etiqueta oficial en el IDAE</a>`:'')+
   `<span class="idm">${esc(r.motivo||'')}${f?` · Consulta: ${f}`:''}${r.fuente?` · Fuente: ${esc(r.fuente)}`:''}</span>`+
-  (r.estado=='NO_COMPROBADO'?'<button type="button" class="idr" data-idre>Reintentar</button>':'')+'</dd>'}
+  (r.estado=='NO_APARECE'?'<span class="idm"><b>Solo en el Excel</b>: los datos de esta ficha proceden de tu Excel.</span>':'')+(r.estado=='NO_COMPROBADO'?'<button type="button" class="idr" data-idre>Reintentar</button>':'')+'</dd>'}
 async function ask(v,force){
  try{const r=await fetch(EP,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({vehiculo:v,force:!!force})});
   if(!r.ok&&r.status!=429&&r.status!=400)throw 0;const j=await r.json();if(!j.estado)return{estado:'NO_COMPROBADO',tipo:'conexion',motivo:j.error||'Respuesta no válida del servicio de comprobación.'};return j}
@@ -403,11 +403,44 @@ openCar=function(i){_open(i);
  const go=async force=>{paint(null,true);const r=await ask(v,force);put(k,r);paint(r.estado=='NO_COMPROBADO'&&reg[k]?{...reg[k],motivo:'Comprobación fallida ahora; se muestra el último resultado verificado. '+r.motivo}:r);paintBadges()};
  if(reg[k])paint(reg[k]);else go(false);
  el.addEventListener('click',e=>{if(e.target.hasAttribute('data-idre'))go(true)})};
+/* --- IDAE primero: el catálogo de cada marca se pide al IDAE; los vehículos que publica van delante, el resto queda «solo en el Excel» --- */
+const nz=s=>String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const CAT={},MEMO=new Map();
+const near=(a,b,t)=>a==null||b==null||Math.abs(a-b)<=t;
+const nearS=(a,b,t)=>a==null||b==null||[1,10,100].some(k=>Math.abs(a*k-b)<=t*k);
+function numOk(r,v){const n=r.n||[];return r.c=='wltp'?near(n[0],v.consumo_min,.06)&&near(n[1],v.consumo_max,.06)&&near(n[2],v.co2_min,.6)&&near(n[3],v.co2_max,.6):(n.length>=6?near(n[2],v.mtma,.5)&&nearS(n[3],v.consumo_elec,.06)&&near(n[5],v.autonomia,1.01):true)}
+function brandsR(){const mk=C[0],s=new Set();for(let p=0;p<R.length;p++){s.add(mk.a[R[p]]);if(s.size>4)break}return [...s].map(k=>mk.d[k])}
+async function loadCat(b){const k=nz(b),c=CAT[k];if(c&&(c.estado=='ok'||c.estado=='cargando'||(c.estado=='error'&&Date.now()-c.t<30000)))return;
+ CAT[k]={estado:'cargando'};
+ try{const r=await fetch('/api/idae-catalogo?marca='+encodeURIComponent(b));const j=await r.json();if(j.estado!='OK')throw new Error(j.motivo||'error');
+  const idx=new Map();for(const x of j.rows){const q=nz(x.nombre);if(!idx.has(q))idx.set(q,[]);idx.get(q).push(x)}
+  CAT[k]={estado:'ok',idx,fecha:j.fecha}}
+ catch(e){CAT[k]={estado:'error',t:Date.now(),m:String(e&&e.message||e)}}
+ MEMO.clear();render()}
+function matchCat(i){const v=veh(i),c=CAT[nz(v.marca)];if(!c||c.estado!='ok')return null;if(MEMO.has(i))return MEMO.get(i);
+ const rs=c.idx.get(nz([v.marca,v.modelo,v.version].join(' ')))||[];let m;
+ if(!rs.length)m={t:'no'};else{const ok=rs.filter(r=>numOk(r,v));if(!ok.length)m={t:'dif'};else{const ls=[...new Set(ok.map(r=>r.e))];m=ls.length==1&&ls[0]?{t:'ok',e:ls[0],id:ok[0].id}:{t:'amb'}}}
+ MEMO.set(i,m);return m}
+function partition(){const a=[],b=[];for(let p=0;p<R.length;p++){const i=R[p],m=matchCat(i);(m&&m.t=='no'?b:a).push(i)}R.set(a.concat(b))}
 function paintBadges(){
  document.querySelectorAll('#list .card[data-i],#fres .card[data-i]').forEach(c=>{
-  const r=reg[kOf(veh(+c.dataset.i))],old=c.querySelector('.idb');if(old)old.remove();if(!r)return;
+  const i=+c.dataset.i,old=c.querySelector('.idb');if(old)old.remove();
+  const r=reg[kOf(veh(i))];let cls,txt,tit='';
+  if(r){cls=CLS[r.estado];txt=r.estado=='ETIQUETA_ENCONTRADA'?(r.sinClasificacion?'IDAE: sin clasificación':'Etiqueta IDAE: '+r.etiqueta):(r.estado=='NO_APARECE'?'SOLO EN EL EXCEL':TXT[r.estado]);if(r.estado=='NO_APARECE')tit='NO APARECE EN EL IDAE'}
+  else{const m=matchCat(i);if(!m)return;
+   if(m.t=='ok'){cls='ok';txt=m.e=='SIN'?'IDAE: sin clasificación':'Etiqueta IDAE: '+m.e}
+   else if(m.t=='no'){cls='no';txt='SOLO EN EL EXCEL';tit='NO APARECE EN EL IDAE'}
+   else{cls='er';txt=m.t=='dif'?'IDAE: datos distintos':'IDAE: etiqueta por confirmar'}}
   const t=[...c.children].find(x=>x.classList&&x.classList.contains('tg'));if(!t)return;
-  const s=document.createElement('span');s.className='idb '+CLS[r.estado];s.textContent=r.estado=='ETIQUETA_ENCONTRADA'?(r.sinClasificacion?'IDAE: sin clasificación':'Etiqueta IDAE: '+r.etiqueta):TXT[r.estado];t.appendChild(s)})}
+  const s=document.createElement('span');s.className='idb '+cls;s.textContent=txt;if(tit)s.title=tit;t.appendChild(s)})}
+const _render=render;
+render=function(){const b=brandsR();let note='';
+ if(b.length>4)note='Elige una marca para ver cuáles están en el IDAE';
+ else if(b.length){b.forEach(loadCat);const st=b.map(x=>CAT[nz(x)]);
+  if(st.some(c=>c.estado=='cargando'))note='Consultando el IDAE…';
+  else if(st.some(c=>c.estado=='error'))note='IDAE no disponible ahora: se muestra solo el Excel';
+  else if(!R._p){R._p=1;partition();S.page=0}}
+ _render();if(note)$('#cnt').insertAdjacentHTML('beforeend',' <span>· '+esc(note)+'</span>');paintBadges()};
 ['#list','#fres'].forEach(s=>{const n=$(s);if(n)new MutationObserver(()=>{paintBadges()}).observe(n,{childList:true})});
 })();
 </script>
