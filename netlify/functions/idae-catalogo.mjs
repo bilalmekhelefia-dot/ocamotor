@@ -15,7 +15,7 @@ export default async (req) => {
   }
   const marca = new URL(req.url).searchParams.get('marca')?.slice(0, 80) || '';
   if (!marca.trim()) return json({ estado: 'ERROR', tipo: 'peticion', motivo: 'Falta la marca.' }, 400);
-  const key = norm(marca).replace(/ /g, '_'), now = Date.now();
+  const key = 'v2_' + norm(marca).replace(/ /g, '_'), now = Date.now();
   const ip = req.headers.get('x-nf-client-connection-ip') || 'x', h = (hits.get(ip) || []).filter((t) => now - t < 60e3); h.push(now); hits.set(ip, h);
   if (h.length > 90) return json({ estado: 'ERROR', tipo: 'limite', motivo: 'Demasiadas consultas; inténtalo en un minuto.' }, 429);
 

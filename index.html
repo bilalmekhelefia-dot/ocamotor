@@ -153,6 +153,7 @@ aside.open{transform:none}
 #oca-st .pb i{display:block;height:100%;background:var(--red);transition:width .3s}
 #oca-st .mm{display:block;font-size:12px}
 #oca-st .lnk{margin-left:8px}
+.mh{display:none!important}
 </style>
 </head>
 <body>
@@ -475,7 +476,7 @@ render=function(){if(window.__IM){_render();return}const b=brandsR();let note=''
 <script>
 /* === Pestañas IDAE | Excel: «IDAE» = copia del catálogo oficial con la misma interfaz; «Excel» = la base propia sin cambios === */
 (()=>{
-const DBN='oca_idae_cat',TTL=7*864e5;let mode='excel',ST={},busy=false,stop=false,cat=null;
+const DBN='oca_idae_cat2',TTL=7*864e5;let mode='excel',ST={},busy=false,stop=false,cat=null;
 const bar=document.createElement('div');bar.id='oca-tabs';
 bar.innerHTML='<div class="tw"><button data-m="idae" disabled>IDAE <small>Catálogo oficial</small></button><button data-m="excel" class="on" disabled>Excel <small>Mi base de datos</small></button></div><div id="oca-st" hidden></div>';
 const wrap=document.querySelector('.wrap');wrap.parentNode.insertBefore(bar,wrap);
@@ -497,7 +498,7 @@ function buildD(brands){
  const txt=(n,t,f)=>({n,t,...dict(R.map(f))}),nu=(n,f)=>({n,t:'n',v:R.map(x=>{const y=f(x[1]);return y==null||y!==y?null:y})});
  const el=x=>x.c==='elec',lab=x=>x.e==='SIN'?'Sin clasificación':x.e||'Sin dato';
  const W=x=>x.c==='elec'?x.w:x.n;
- const out={cols:[txt('Marca','c',x=>x[0]),txt('Modelo','x',x=>x[1].mo),txt('Versión / Descripción','x',x=>x[1].ve||''),
+ const out={cols:[txt('Marca','c',x=>x[0]),txt('Modelo','c',x=>x[1].mo),txt('Versión / Descripción','x',x=>x[1].ve||''),
   txt('Categoría','c',x=>x[1].ca||''),txt('Motorización','c',x=>x[1].mt||''),txt('Etiqueta energética IDAE','c',x=>lab(x[1])),
   nu('MTMA (kg)',x=>el(x)?x.n[2]:null),nu('Consumo WLTP mín (l/100km)',x=>(W(x)||[])[0]),nu('Consumo WLTP máx (l/100km)',x=>(W(x)||[])[1]),
   nu('Emisiones CO2 WLTP mín (g/km)',x=>(W(x)||[])[2]),nu('Emisiones CO2 WLTP máx (g/km)',x=>(W(x)||[])[3]),
@@ -508,13 +509,18 @@ function buildD(brands){
 }
 // ---- cambio de conjunto de datos ----
 function reset(){S.q='';S.sel=C.map(()=>null);S.rg={};S.sort=-1;S.dir=1;S.page=0;K={};const q=$('#q');if(q)q.value=''}
-function show(s){C=s.C;N=s.N;H=s.H;M=s.M;reset();buildFilters();buildSort();
+function show(s){C=s.C;N=s.N;H=s.H;M=s.M;reset();buildFilters();buildSort();scope();
  const o=$('#sel option[value="-1"]');if(o)o.textContent=mode=='idae'?'Orden del IDAE':'Orden original del Excel';run()}
 function startIdae(D){if(!$('#ld')){const l=document.createElement('div');l.id='ld';l.hidden=true;document.body.appendChild(l)}
  M=[];S.sort=-1;S.dir=1;K={};init(D);
  M=[];[['Emisiones CO2 WLTP máx','CO₂ WLTP'],['Consumo WLTP máx','Consumo WLTP'],['Autonomía eléctrica','Autonomía'],['MTMA','MTMA']].forEach(([p,l])=>{const ci=C.findIndex(c=>c.n.startsWith(p));if(ci>=0)M.push([ci,l,unit(C[ci].n)])});
  const o=$('#sel option[value="-1"]');if(o)o.textContent='Orden del IDAE';
- ST.idae={C,N,H,M};run()}
+ ST.idae={C,N,H,M};scopeInit();run()}
+function scopeInit(){const mc=C.find(c=>c.n=='Modelo'),bc=C[0];if(!mc||mc.t!='c'||mc.br)return;mc.br=mc.d.map(()=>new Set());
+ for(let i=0;i<N;i++){const k=mc.a[i],b=bc.a[i];if(k>=0&&b>=0)mc.br[k].add(b)}}
+function scope(){if(mode!='idae')return;const mc=C.find(c=>c.n=='Modelo');if(!mc||!mc.br)return;const ci=C.indexOf(mc),sel=S.sel[0];
+ document.querySelectorAll(`.opts[data-o="${ci}"] label`).forEach(l=>{const k=+l.querySelector('input').dataset.k;l.classList.toggle('mh',!!(sel&&sel.size&&![...sel].some(b=>mc.br[k].has(b))))})}
+document.addEventListener('change',()=>setTimeout(scope,0));
 function setMode(m){if(m===mode||!ST.excel)return;
  mode=m;window.__IM=m=='idae'?1:0;tb.forEach(b=>b.classList.toggle('on',b.dataset.m==m));
  ['#ndata','#nficha'].forEach(s=>{const b=$(s);if(b)b.style.display=m=='idae'?'none':''});
@@ -531,6 +537,7 @@ async function cargar(force){
   const prev=await idbGet();
   cat=prev&&!force?prev:{fecha:Date.now(),brands:{},fallidas:[],done:false};
   if(prev&&!force&&prev.done&&Date.now()-prev.fecha<TTL&&!prev.fallidas.length){busy=false;if(mode=='idae'){startIdae(buildD(cat.brands));info()}return}
+  for(const m in cat.brands){const r=cat.brands[m];if(!r.length||r[0].mo===undefined)delete cat.brands[m]}
   if(force){cat={fecha:Date.now(),brands:{},fallidas:[],done:false}}
   say('<span>Leyendo la lista de marcas del IDAE…</span>');
   const mj=await api('/api/idae-catalogo?marcas=1');
@@ -558,7 +565,7 @@ const col=p=>C.find(c=>c.n.startsWith(p));
 function paintI(){if(mode!='idae')return;const lc=col('Etiqueta');if(!lc)return;
  document.querySelectorAll('#list .card[data-i]').forEach(c=>{if(c.querySelector('.idb'))return;const v=val(lc,+c.dataset.i)||'Sin dato';
   const t=c.querySelector('.t');if(!t)return;const s=document.createElement('span');s.className='idb '+(/^[A-G]/.test(v)&&v.length<3?'ok':'');s.textContent=v.length<3?'Etiqueta '+v:v;t.appendChild(s)})}
-const _r=render;render=function(){_r();paintI()};
+const _r=render;render=function(){_r();paintI();scope()};
 new MutationObserver(paintI).observe($('#list'),{childList:true});
 const _o=openCar;openCar=function(i){if(mode!='idae')return _o(i);
  const mo=C.find(c=>c.n=='Modelo'),d=$('#dlg'),L=val(col('Etiqueta'),i)||'Sin dato',id=val(col('Nº de ficha'),i);
