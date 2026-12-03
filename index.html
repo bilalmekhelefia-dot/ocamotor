@@ -489,7 +489,7 @@ const idb=()=>new Promise((ok,ko)=>{try{const q=indexedDB.open(DBN,1);q.onupgrad
 const okC=p=>{if(!p||!p.brands)return null;for(const m in p.brands){const r=p.brands[m];if(!r.length||r[0].mo===undefined)delete p.brands[m]}return p};
 const idbGet=async()=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('k').objectStore('k').get('v1');q.onsuccess=()=>r(okC(q.result)||null);q.onerror=()=>r(null)})}catch(e){return null}};
 const idbSet=async(v)=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,'v1');t.oncomplete=r;t.onerror=r})}catch(e){}};
-async function api(u){for(let t=0;t<4;t++){let r;try{r=await fetch(u)}catch(e){await wait(1500);continue}
+async function api(u){for(let t=0;t<4;t++){let r;try{r=await fetch(u,{cache:'no-store'})}catch(e){await wait(1500);continue}
  if(r.status==429){await wait(15000);continue}
  try{return await r.json()}catch(e){return{estado:'ERROR',motivo:'Respuesta no válida (¿funciones de Netlify desplegadas?)'}}}
  return{estado:'ERROR',motivo:'Sin conexión con el servidor o demasiadas consultas.'}}
@@ -542,18 +542,18 @@ async function cargar(force){
   for(const m in cat.brands){const r=cat.brands[m];if(!r.length||r[0].mo===undefined)delete cat.brands[m]}
   if(force){cat={fecha:Date.now(),brands:{},fallidas:[],done:false}}
   say('<span>Leyendo la lista de marcas del IDAE…</span>');
-  const mj=await api('/api/idae-catalogo?marcas=1');
+  const mj=await api('/api/idae-catalogo?marcas=1&v=2');
   if(mj.estado!='OK'){say(`<span class="er">No se pudo leer el IDAE: ${esc(mj.motivo||'error')}</span> <button class="lnk" id="oca-up">Reintentar</button>`);busy=false;return}
   const todo=mj.marcas.filter(m=>force||!cat.brands[m]),total=mj.marcas.length;let hechas=total-todo.length,fallo=[];
   const prog=()=>say(`<span>Descargando el catálogo del IDAE… <b>${hechas}</b> de ${total} marcas</span><div class="pb"><i style="width:${Math.round(hechas/total*100)}%"></i></div><span class="mm">La primera vez tarda unos minutos; después queda guardado en este navegador y en el servidor.</span> <button class="lnk" id="oca-view">Ver lo descargado ya</button>`);
   prog();let idx=0,sinceSave=0;
-  const worker=async()=>{while(idx<todo.length&&!stop){const m=todo[idx++];const r=await api('/api/idae-catalogo?marca='+encodeURIComponent(m));
+  const worker=async()=>{while(idx<todo.length&&!stop){const m=todo[idx++];const r=await api('/api/idae-catalogo?v=2&marca='+encodeURIComponent(m));
     if(r.estado=='OK'&&Array.isArray(r.rows)){cat.brands[m]=r.rows;if(r.motivo)fallo.push(m)}else fallo.push(m);hechas++;prog();
     if(++sinceSave>=10){sinceSave=0;await idbSet(cat)}}};
   await Promise.all([worker(),worker(),worker()]);
   // un segundo intento para las que fallaron
   const again=fallo.filter(m=>!cat.brands[m]);fallo=[];
-  for(const m of again){if(stop)break;const r=await api('/api/idae-catalogo?marca='+encodeURIComponent(m));if(r.estado=='OK'&&Array.isArray(r.rows))cat.brands[m]=r.rows;else fallo.push(m)}
+  for(const m of again){if(stop)break;const r=await api('/api/idae-catalogo?v=2&marca='+encodeURIComponent(m));if(r.estado=='OK'&&Array.isArray(r.rows))cat.brands[m]=r.rows;else fallo.push(m)}
   cat.fallidas=fallo;cat.fecha=Date.now();cat.done=!stop;await idbSet(cat);
   busy=false;
   if(mode=='idae'){if(ST.idae){ST.idae=null}startIdae(buildD(cat.brands));info()}

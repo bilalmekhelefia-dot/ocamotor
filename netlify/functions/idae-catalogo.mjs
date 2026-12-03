@@ -10,7 +10,7 @@ async function store() { try { const { getStore } = await import('@netlify/blobs
 
 export default async (req) => {
   if (new URL(req.url).searchParams.get('marcas')) {
-    try { const m = await listaMarcas(); return json({ estado: 'OK', marcas: m }, 200, 'public, max-age=3600'); }
+    try { const m = await listaMarcas(); return json({ estado: 'OK', marcas: m }, 200, 'no-store'); }
     catch (e) { return json({ estado: 'ERROR', tipo: e instanceof IdaeError ? e.kind : 'conexion', motivo: e instanceof IdaeError ? e.message : 'Error técnico al leer las marcas del IDAE.' }); }
   }
   const marca = new URL(req.url).searchParams.get('marca')?.slice(0, 80) || '';
@@ -21,7 +21,7 @@ export default async (req) => {
 
   let c = mem.get(key);
   if (!c) { const s = await store(); if (s) { try { c = await s.get(key, { type: 'json' }); } catch { /* sin caché persistente */ } } }
-  if (c && now - Date.parse(c.fecha) < TTL_DIAS * 864e5) { mem.set(key, c); return json(c, 200, 'public, max-age=1800'); }
+  if (c && now - Date.parse(c.fecha) < TTL_DIAS * 864e5) { mem.set(key, c); return json(c, 200, 'no-store'); }
 
   let p = inflight.get(key);
   if (!p) { p = catalogoMarca(marca).finally(() => inflight.delete(key)); inflight.set(key, p); }
@@ -29,7 +29,7 @@ export default async (req) => {
     const r = await p;
     const out = { estado: 'OK', marca: r.marca, total: r.rows.length, fecha: new Date().toISOString(), rows: r.rows, motivo: r.motivo || null };
     mem.set(key, out); const s = await store(); if (s) { try { await s.setJSON(key, out); } catch { /* ok */ } }
-    return json(out, 200, 'public, max-age=1800');
+    return json(out, 200, 'no-store');
   } catch (e) {
     if (c) return json(c, 200);   // mejor un catálogo algo viejo (y verificado) que ninguno
     return json({ estado: 'ERROR', tipo: e instanceof IdaeError ? e.kind : 'conexion', motivo: e instanceof IdaeError ? e.message : 'Error técnico inesperado al consultar el IDAE.' });
