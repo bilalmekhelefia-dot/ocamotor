@@ -485,7 +485,8 @@ const say=(h)=>{stEl.hidden=!h;stEl.innerHTML=h||''};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // ---- caché local (IndexedDB) ----
 const idb=()=>new Promise((ok,ko)=>{try{const q=indexedDB.open(DBN,1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error)}catch(e){ko(e)}});
-const idbGet=async()=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('k').objectStore('k').get('v1');q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)})}catch(e){return null}};
+const okC=p=>{if(!p||!p.brands)return null;for(const m in p.brands){const r=p.brands[m];if(!r.length||r[0].mo===undefined)delete p.brands[m]}return p};
+const idbGet=async()=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('k').objectStore('k').get('v1');q.onsuccess=()=>r(okC(q.result)||null);q.onerror=()=>r(null)})}catch(e){return null}};
 const idbSet=async(v)=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,'v1');t.oncomplete=r;t.onerror=r})}catch(e){}};
 async function api(u){for(let t=0;t<4;t++){let r;try{r=await fetch(u)}catch(e){await wait(1500);continue}
  if(r.status==429){await wait(15000);continue}
@@ -530,13 +531,13 @@ function setMode(m){if(m===mode||!ST.excel)return;
  if(cat&&Object.keys(cat.brands).length&&!busy&&cat.done){startIdae(buildD(cat.brands));info();return}
  cargar(false)}
 const fd=t=>new Date(t).toLocaleDateString('es-ES');
-function info(){if(!cat)return;const n=C?N:0;say(`<span>Datos del <b>IDAE</b> (coches.idae.es) · ${fI.format(n)} vehículos · ${Object.keys(cat.brands).length} marcas · leído el ${fd(cat.fecha)}${cat.fallidas&&cat.fallidas.length?` · <b>${cat.fallidas.length} marcas sin leer</b> (${esc(cat.fallidas.slice(0,6).join(', '))}${cat.fallidas.length>6?'…':''})`:''}</span> <button class="lnk" id="oca-up">Actualizar desde el IDAE</button>`)}
+function info(){if(!cat)return;const n=C?N:0;say(`<span>Datos del <b>IDAE</b> (coches.idae.es) · ${fI.format(n)} vehículos · ${Object.keys(cat.brands).length} marcas · leído el ${fd(cat.fecha)} · v2${cat.fallidas&&cat.fallidas.length?` · <b>${cat.fallidas.length} marcas sin leer</b> (${esc(cat.fallidas.slice(0,6).join(', '))}${cat.fallidas.length>6?'…':''})`:''}</span> <button class="lnk" id="oca-up">Actualizar desde el IDAE</button>`)}
 async function cargar(force){
  if(busy)return;busy=true;stop=false;
  try{
   const prev=await idbGet();
   cat=prev&&!force?prev:{fecha:Date.now(),brands:{},fallidas:[],done:false};
-  if(prev&&!force&&prev.done&&Date.now()-prev.fecha<TTL&&!prev.fallidas.length){busy=false;if(mode=='idae'){startIdae(buildD(cat.brands));info()}return}
+  if(prev&&!force&&prev.done&&!prev.parcial&&Date.now()-prev.fecha<TTL&&!prev.fallidas.length){busy=false;if(mode=='idae'){startIdae(buildD(cat.brands));info()}return}
   for(const m in cat.brands){const r=cat.brands[m];if(!r.length||r[0].mo===undefined)delete cat.brands[m]}
   if(force){cat={fecha:Date.now(),brands:{},fallidas:[],done:false}}
   say('<span>Leyendo la lista de marcas del IDAE…</span>');
