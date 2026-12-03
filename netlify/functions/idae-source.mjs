@@ -238,7 +238,7 @@ export async function catalogoMarca(nombreMarca) {
   const marca = ses.marcas.find((o) => norm(o.text) === norm(nombreMarca));
   if (!marca) return { marca: null, rows: [], motivo: `La marca «${nombreMarca}» no figura en el desplegable de marcas del IDAE.` };
   const filtros = new URLSearchParams({ _token: ses.token, tipo: ses.tipo, motorizacion: '', categoria: '', segmento: '', marca: marca.id, modelo: '' }).toString();
-  const todo = new Map();
+  const por = { wltp: new Map(), elec: new Map() };
   for (const ciclo of ['wltp', 'elec']) {
     const first = parseListado(await ajax(ses, listadoParams(ses, ciclo, filtros, 0, MAX_ROWS)), ciclo);
     const got = new Map(first.rows.map((r) => [r.id, r]));
@@ -252,7 +252,11 @@ export async function catalogoMarca(nombreMarca) {
           for (const r of pg.rows) got.set(r.id, r);
     }
     if (got.size < first.total) throw new IdaeError('incompleto', `Solo se leyeron ${got.size} de ${first.total} filas del IDAE (${ciclo}); no se afirma ausencia.`);
-    for (const [id, r] of got) todo.set(id, r);   // si un id sale en ambos ciclos manda el eléctrico (más datos)
+    por[ciclo] = got;
   }
-  return { marca: marca.text, rows: [...todo.values()].map((r) => ({ id: r.id, nombre: r.nombre, e: r.etiqueta, c: r.ciclo, n: r.n })) };
+  // n = columnas del listado eléctrico (MTMA en n[2], consumo kWh n[3], potencia n[4], autonomía n[5], batería n[6]); w = columnas WLTP (consumo mín/máx, CO2 mín/máx)
+  const ids = new Set([...por.wltp.keys(), ...por.elec.keys()]);
+  const rows = [...ids].map((id) => { const e = por.elec.get(id), w = por.wltp.get(id), base = e || w;
+    return { id, nombre: base.nombre, e: (e && e.etiqueta) || (w && w.etiqueta) || null, c: e ? 'elec' : 'wltp', n: base.n, w: w ? w.n : null }; });
+  return { marca: marca.text, rows };
 }
