@@ -64,3 +64,7 @@ Reproduce las llamadas internas de la web del IDAE (sesión + token, `POST /ajax
 1. Abre `https://TU-SITIO.netlify.app/mi-ip` desde la conexión que quieres autorizar y copia la IP.
 2. Netlify → Site configuration → Environment variables → añade `ALLOWED_IPS` con esa IP (varias, separadas por comas).
 3. Haz un nuevo deploy. Para quitar la restricción, borra la variable y vuelve a desplegar.
+
+## Usuario y contraseña
+
+En Netlify → Site configuration → Environment variables añade `AUTH_USER` y `AUTH_PASS` y vuelve a desplegar. La web (y la API) pedirán esas credenciales. No se guardan en el código.
