@@ -58,3 +58,9 @@ Reproduce las llamadas internas de la web del IDAE (sesión + token, `POST /ajax
 - **IDAE**: copia del catálogo oficial (coches.idae.es) con la misma interfaz: filtros, buscador, tarjetas, ficha y orden. Los nombres de marca/modelo/versión son los del IDAE.
 - La primera vez se descargan todas las marcas (varios minutos, barra de progreso); se guarda en el navegador (IndexedDB) y en el servidor (Netlify Blobs, 7 días). Botón «Actualizar desde el IDAE» para refrescar.
 - Endpoints nuevos: `GET /api/idae-catalogo?marcas=1` (lista de marcas) y `GET /api/idae-catalogo?marca=X` (ahora con modelo, versión, motorización y categoría).
+
+## Acceso solo desde tu IP
+
+1. Abre `https://TU-SITIO.netlify.app/mi-ip` desde la conexión que quieres autorizar y copia la IP.
+2. Netlify → Site configuration → Environment variables → añade `ALLOWED_IPS` con esa IP (varias, separadas por comas).
+3. Haz un nuevo deploy. Para quitar la restricción, borra la variable y vuelve a desplegar.
